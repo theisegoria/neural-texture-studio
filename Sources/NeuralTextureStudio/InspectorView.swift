@@ -59,6 +59,8 @@ struct ChannelsSection: View {
 struct TrainingSection: View {
     @Environment(StudioModel.self) private var studio
     let document: MaterialDocument
+    @State private var budgetMiB: Double = 1
+    @State private var fitMessage: String?
 
     var body: some View {
         let locked = studio.trainingID == document.id
@@ -79,20 +81,110 @@ struct TrainingSection: View {
             LabeledContent("Schedule", value: "\(document.settings.steps.formatted()) steps × \(document.settings.batch.formatted())")
             if document.size > 0 {
                 LabeledContent("Estimated size", value: ByteCountFormatter.string(fromByteCount: Int64(estimatedBytes), countStyle: .binary))
+                fitToSize
+            }
+            if !document.assignedRoles.isEmpty {
+                ChannelEmphasis(document: document)
             }
         }
         .disabled(locked)
     }
 
-    /// Latent grids (U8) plus the network, before training.
+    /// Exact payload bytes (latent grids and network) of the current configuration.
     private var estimatedBytes: Int {
-        let (a, b) = document.settings.density.divisors
-        var latents = 0
-        for m in 0..<NeuralTextureModel.mipCount(forSize: document.size) {
-            for d in [a, b] { let c = NeuralTextureModel.cells(size: document.size, mip: m, divisor: d); latents += c * c * 8 + 68 }
+        SizeTarget.payloadBytes(size: document.size, layout: ChannelLayout(roles: document.assignedRoles),
+                                density: document.settings.density, hiddenWidth: document.settings.hiddenWidth)
+    }
+
+    @ViewBuilder private var fitToSize: some View {
+        LabeledContent("Fit to size") {
+            HStack(spacing: 6) {
+                TextField("Budget", value: $budgetMiB, format: .number.precision(.fractionLength(0...3)))
+                    .multilineTextAlignment(.trailing)
+                    .labelsHidden()
+                    .onSubmit(applyBudget)
+                Text("MB").foregroundStyle(.secondary)
+                Button("Apply", action: applyBudget)
+                    .buttonStyle(.glass)
+            }
         }
-        let h = document.settings.hiddenWidth, o = ChannelLayout(roles: document.assignedRoles).outputs
-        return latents + (25 * h + h * h + h * o) * 2 + (2 * h + o) * 4
+        .help("Picks the largest latent density and hidden width whose payload fits the budget (1 MB = 1,048,576 bytes).")
+        if let fitMessage {
+            Text(fitMessage).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func applyBudget() {
+        let layout = ChannelLayout(roles: document.assignedRoles)
+        let budget = Int((max(budgetMiB, 0) * 1_048_576).rounded(.down))
+        let format = { (n: Int) in ByteCountFormatter.string(fromByteCount: Int64(n), countStyle: .binary) }
+        if let best = SizeTarget.best(size: document.size, layout: layout, budget: budget) {
+            document.settings.density = best.density
+            document.settings.hiddenWidth = best.hiddenWidth
+            fitMessage = "\(best.density.title), hidden \(best.hiddenWidth): \(format(best.bytes))."
+        } else if let smallest = SizeTarget.configurations(size: document.size, layout: layout).first {
+            fitMessage = "Nothing fits; the smallest configuration is \(format(smallest.bytes))."
+        }
+    }
+}
+
+/// Per-role loss weights (`TrainingSettings.roleWeights`).
+struct ChannelEmphasis: View {
+    let document: MaterialDocument
+    @State private var expanded = false
+
+    static let steps: [(Float, String)] = [(0.25, "¼×"), (0.5, "½×"), (1, "1×"), (2, "2×"), (4, "4×")]
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $expanded) {
+            ForEach(document.assignedRoles) { role in
+                Picker(selection: binding(role)) {
+                    ForEach(Self.steps, id: \.0) { step in Text(step.1).tag(step.0) }
+                    if !Self.steps.contains(where: { $0.0 == document.settings.weight(for: role) }) {
+                        Text(String(format: "%.2g×", document.settings.weight(for: role))).tag(document.settings.weight(for: role))
+                    }
+                } label: {
+                    Label(role.title, systemImage: role.symbol)
+                }
+                .pickerStyle(.menu)
+            }
+            HStack {
+                Menu("Presets") {
+                    Button("Balanced") { document.settings.roleWeights = [:] }
+                    Button("Shading first") { document.settings.roleWeights = Self.shadingFirst(document.assignedRoles) }
+                }
+                .fixedSize()
+                Spacer()
+                Button("Reset") { document.settings.roleWeights = [:] }
+                    .disabled(document.settings.roleWeights.isEmpty)
+            }
+        } label: {
+            LabeledContent("Channel emphasis", value: summary)
+        }
+        .help("Loss weight per channel: emphasized channels get more of the model's capacity, at the others' expense.")
+    }
+
+    private var summary: String {
+        let changed = document.assignedRoles.filter { document.settings.weight(for: $0) != 1 }
+        return changed.isEmpty ? "Balanced" : "\(changed.count) adjusted"
+    }
+
+    private func binding(_ role: ChannelRole) -> Binding<Float> {
+        Binding(get: { document.settings.weight(for: role) },
+                set: { document.settings.roleWeights[role] = $0 == 1 ? nil : $0 })
+    }
+
+    /// Normals and roughness drive shading most, emissive least.
+    static func shadingFirst(_ roles: [ChannelRole]) -> [ChannelRole: Float] {
+        var weights: [ChannelRole: Float] = [:]
+        for role in roles {
+            switch role {
+            case .normal, .bentNormal, .roughness: weights[role] = 2
+            case .emissive: weights[role] = 0.5
+            default: break
+            }
+        }
+        return weights
     }
 }
 
@@ -215,6 +307,9 @@ struct ExportSection: View {
             Button { ExportPanels.decodedPNGs(studio, document) } label: { Label("Export Decoded Maps…", systemImage: "photo.stack") }
                 .disabled(document.model == nil || document.decoded.isEmpty)
             Button { ExportPanels.decoder(studio) } label: { Label("Export Reference Decoder…", systemImage: "chevron.left.forwardslash.chevron.right") }
+            Button { ExportPanels.libraryReport(studio) } label: { Label("Export Library Report…", systemImage: "tablecells") }
+                .disabled(studio.reportableDocuments.isEmpty)
+                .help("An HTML report, with a CSV alongside, covering every trained material.")
             if let model = document.model {
                 LabeledContent("Payload", value: ByteCountFormatter.string(fromByteCount: Int64(model.payloadBytes), countStyle: .binary))
                 LabeledContent("Bits per texel", value: String(format: "%.2f (all channels)", model.bitsPerTexel))
@@ -240,6 +335,13 @@ struct ExportSection: View {
         panel.prompt = "Export Here"
         panel.message = "Choose a folder for the decoded mip-0 maps"
         if panel.runModal() == .OK, let url = panel.url { studio.exportDecodedPNGs(doc, to: url.appending(path: "\(doc.name) (decoded)")) }
+    }
+    static func libraryReport(_ studio: StudioModel) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "Neural Texture Report.html"
+        panel.allowedContentTypes = [.html]
+        panel.message = "A CSV with the same name is written alongside."
+        if panel.runModal() == .OK, let url = panel.url { studio.exportLibraryReport(to: url) }
     }
     static func decoder(_ studio: StudioModel) {
         let panel = NSOpenPanel()

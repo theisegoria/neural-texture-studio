@@ -19,10 +19,18 @@ USAGE
         --max-size N                         train at most N x N (power of two)
         --role file=role                     override a guessed role (repeatable)
         --flip-green file                    treat a normal map as DirectX (-Y)
+        --weight role=value                  loss weight of a role, e.g. normal=2 (repeatable)
+        --max-bytes N                        pick the largest density/hidden width whose payload fits N bytes
+                                             (accepts 512K, 2M, 1.5MB; binary multiples)
+        --min-psnr dB                        train CPU previews from the most compact configuration upward and
+                                             use the first whose mean mip-0 PSNR reaches dB (previews
+                                             underestimate final quality; combine with --max-bytes as a cap)
         --compare                            also measure BC and ASTC 4x4 baselines
         --report report.json                 write the metrics as JSON
-  neural-texture batch <folder>... -o <output folder> [train options]
-      Trains every material folder in turn.
+  neural-texture batch <folder>... -o <output folder> [train options] [--report-html r.html] [--report-csv r.csv]
+      Trains every material folder in turn; the report options (which imply --compare) write a library report.
+  neural-texture report <receipt.json>... [--report-html r.html] [--report-csv r.csv]
+      Builds a library report from JSON receipts (default report.html and report.csv).
   neural-texture inspect <model.ntex> [--material <folder>]
       Prints the model's layout and size; with --material, its error against the source.
   neural-texture decode <model.ntex> <output folder> [--mip N]
@@ -85,6 +93,9 @@ struct TrainOptions {
     var report: URL?
     var roleOverrides: [String: ChannelRole] = [:]
     var flips: Set<String> = []
+    var weights: [ChannelRole: Float] = [:]
+    var maxBytes: Int?
+    var minPSNR: Double?
 
     @MainActor static func parse() throws -> TrainOptions {
         var o = TrainOptions()
@@ -112,6 +123,21 @@ struct TrainOptions {
             o.roleOverrides[parts[0]] = role
         }
         o.flips = Set(options("--flip-green"))
+        for pair in options("--weight") {
+            let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
+            guard parts.count == 2, let role = ChannelRole(rawValue: parts[0]), let w = Float(parts[1]), w.isFinite, w >= 0 else {
+                throw Failure(message: "--weight expects role=value with a non-negative value, e.g. normal=2")
+            }
+            o.weights[role] = w
+        }
+        if let b = option("--max-bytes") {
+            guard let v = SizeTarget.parseBytes(b) else { throw Failure(message: "--max-bytes expects a size such as 524288, 512K or 2M") }
+            o.maxBytes = v
+        }
+        if let p = option("--min-psnr") {
+            guard let v = Double(p) else { throw Failure(message: "--min-psnr expects a number of dB") }
+            o.minPSNR = v
+        }
         return o
     }
 
@@ -121,6 +147,7 @@ struct TrainOptions {
         if let batch { s.batch = batch; s.steps = length.steps(size: size, batch: batch) }
         if let steps { s.steps = steps }
         if let seed { s.seed = seed }
+        s.roleWeights = weights
         return s
     }
 }
@@ -139,26 +166,12 @@ func loadMaterial(_ folder: URL, _ o: TrainOptions) throws -> MaterialTarget {
     return try MaterialImporter.makeTarget(name: folder.lastPathComponent, sources: sources, sizeLimit: o.maxSize)
 }
 
-struct Receipt: Codable {
-    var material: String
-    var size: Int
-    var density: String
-    var steps: Int
-    var batch: Int
-    var backend: String
-    var seconds: Double
-    var modelBytes: Int
-    var bitsPerTexel: Double
-    var meanPSNR: Double
-    var report: QualityReport
-    var baselines: [BaselineReceipt]
-}
-struct BaselineReceipt: Codable { var codec: String; var bytes: Int; var meanPSNR: Double; var report: QualityReport }
-
-func train(folder: URL, output: URL, _ o: TrainOptions) throws {
+@discardableResult
+func train(folder: URL, output: URL, _ o: TrainOptions) throws -> MaterialRecord {
     print("Material \(folder.lastPathComponent)")
     let target = try loadMaterial(folder, o)
-    let settings = o.settings(size: target.size)
+    var settings = o.settings(size: target.size)
+    try fitSize(target: target, settings: &settings, o)
     let trainer = try NeuralTextureTrainer(target: target, settings: settings)
     print("Training \(target.size)x\(target.size), \(target.layout.roles.count) channels (\(target.outputs) outputs), \(settings.density.title) \(settings.density.detail), \(settings.steps) steps x \(settings.batch) on \(trainer.backendName)")
     let started = Date()
@@ -177,23 +190,57 @@ func train(folder: URL, output: URL, _ o: TrainOptions) throws {
     print("Wrote \(output.path) (\(format(bytes: model.payloadBytes)), \(fixed(model.bitsPerTexel)) bits per texel for all channels) in \(fixed(seconds, 1)) s")
     printReport(report, mips: 4)
     print("  mean mip-0 PSNR \(fixed(report.meanPSNR(), 2)) dB")
-    var baselines: [BaselineReceipt] = []
+    var baselines: [BlockCompressionBaseline] = []
     if o.compare {
         for codec in BlockCompressionBaseline.Codec.allCases {
             let b = try BlockCompressionBaseline.measure(target, codec: codec)
-            baselines.append(BaselineReceipt(codec: codec.title, bytes: b.bytes, meanPSNR: b.report.meanPSNR(), report: b.report))
+            baselines.append(b)
             print("\(codec.title): \(format(bytes: b.bytes)) (\(fixed(Double(b.bytes) / Double(model.payloadBytes)))x the neural model), mean mip-0 PSNR \(fixed(b.report.meanPSNR(), 2)) dB")
             printReport(b.report, mips: 1)
         }
     }
     if let path = o.report {
-        let receipt = Receipt(material: target.name, size: target.size, density: settings.density.rawValue, steps: trainer.step,
-                              batch: settings.batch, backend: trainer.backendName, seconds: seconds, modelBytes: model.payloadBytes,
-                              bitsPerTexel: model.bitsPerTexel, meanPSNR: report.meanPSNR(), report: report, baselines: baselines)
+        let receipt = TrainingReceipt(material: target.name, size: target.size, density: settings.density.rawValue, steps: trainer.step,
+                                      batch: settings.batch, backend: trainer.backendName, seconds: seconds, modelBytes: model.payloadBytes,
+                                      bitsPerTexel: model.bitsPerTexel, meanPSNR: report.meanPSNR(), report: report,
+                                      baselines: baselines.map { .init(codec: $0.codec.title, bytes: $0.bytes, meanPSNR: $0.report.meanPSNR(), report: $0.report) },
+                                      hiddenWidth: settings.hiddenWidth,
+                                      roleWeights: settings.roleWeights.isEmpty ? nil : Dictionary(uniqueKeysWithValues: settings.roleWeights.map { ($0.key.rawValue, $0.value) }))
         let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try encoder.encode(receipt).write(to: path)
         print("Wrote \(path.path)")
     }
+    let record = MaterialRecord(model: model, report: report, baselines: baselines, trainingSeconds: seconds, backend: trainer.backendName, steps: trainer.step)
+    if o.compare { let v = record.verdict; print("  verdict: \(v.verdict.title) (\(v.reason))") }
+    return record
+}
+
+/// Applies --max-bytes / --min-psnr to the settings.
+func fitSize(target: MaterialTarget, settings: inout TrainingSettings, _ o: TrainOptions) throws {
+    if let minimum = o.minPSNR {
+        print("Searching for the smallest configuration reaching \(fixed(minimum, 1)) dB (CPU previews; they underestimate final quality)")
+        let result = try SizeTarget.search(target: target, minimumPSNR: minimum, budget: o.maxBytes, base: settings) { t in
+            print("  \(pad(t.configuration.density.title + " h\(t.configuration.hiddenWidth)", 14)) \(pad(format(bytes: t.configuration.bytes), 12)) preview \(fixed(t.meanPSNR, 2)) dB in \(fixed(t.seconds, 1)) s")
+            return .proceed
+        }
+        guard let chosen = result.chosen else { throw Failure(message: "no configuration fits \(format(bytes: o.maxBytes ?? 0))") }
+        chosen.configuration.apply(to: &settings)
+        print(result.metTarget ? "  chose \(chosen.configuration.density.title), hidden \(chosen.configuration.hiddenWidth)"
+                               : "  no configuration reached the bound; using the best preview, \(chosen.configuration.density.title), hidden \(chosen.configuration.hiddenWidth)")
+    } else if let budget = o.maxBytes {
+        let layout = target.layout
+        guard let best = SizeTarget.best(size: target.size, layout: layout, budget: budget) else {
+            let smallest = SizeTarget.configurations(size: target.size, layout: layout).first!
+            throw Failure(message: "nothing fits \(format(bytes: budget)); the smallest configuration is \(format(bytes: smallest.bytes))")
+        }
+        best.apply(to: &settings)
+        print("Size target \(format(bytes: budget)): \(best.density.title), hidden \(best.hiddenWidth) (\(format(bytes: best.bytes)))")
+    }
+}
+
+func writeReport(_ records: [MaterialRecord], html: URL?, csv: URL?) throws {
+    for file in try BatchReport.write(records, html: html, csv: csv) { print("Wrote \(file.path)") }
+    for r in records { let v = r.verdict; print("  \(pad(r.name, 24)) \(pad(v.verdict.title, 18)) \(v.reason)") }
 }
 
 do {
@@ -216,15 +263,31 @@ do {
         try train(folder: folder, output: output.map(url) ?? folder.deletingLastPathComponent().appending(path: folder.lastPathComponent + ".ntex"), o)
     case "batch":
         guard let out = option("-o") else { throw Failure(message: "batch needs -o <output folder>") }
-        let o = try TrainOptions.parse()
+        let html = option("--report-html").map(url), csv = option("--report-csv").map(url)
+        var o = try TrainOptions.parse()
+        if html != nil || csv != nil { o.compare = true }
         try FileManager.default.createDirectory(at: url(out), withIntermediateDirectories: true)
+        var records: [MaterialRecord] = []
         for (i, path) in args.enumerated() {
             print("[\(i + 1)/\(args.count)]", terminator: " ")
             let folder = url(path)
             var each = o
             each.report = o.report == nil ? nil : url(out).appending(path: folder.lastPathComponent + ".json")
-            try train(folder: folder, output: url(out).appending(path: folder.lastPathComponent + ".ntex"), each)
+            records.append(try train(folder: folder, output: url(out).appending(path: folder.lastPathComponent + ".ntex"), each))
         }
+        if html != nil || csv != nil { try writeReport(records, html: html, csv: csv) }
+    case "report":
+        var html = option("--report-html").map(url), csv = option("--report-csv").map(url)
+        if html == nil && csv == nil { html = url("report.html"); csv = url("report.csv") }
+        guard !args.isEmpty else { throw Failure(message: "report needs one or more JSON receipts") }
+        let decoder = JSONDecoder()
+        let records = try args.map { path -> MaterialRecord in
+            let data = try Data(contentsOf: url(path))
+            if let receipt = try? decoder.decode(TrainingReceipt.self, from: data) { return MaterialRecord(receipt: receipt) }
+            if let record = try? decoder.decode(MaterialRecord.self, from: data) { return record }
+            throw Failure(message: "\(path) is not a training receipt")
+        }
+        try writeReport(records, html: html, csv: csv)
     case "inspect":
         let material = option("--material")
         guard let path = args.first else { throw Failure(message: "inspect needs a .ntex file") }
