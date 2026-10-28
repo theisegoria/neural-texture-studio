@@ -220,12 +220,15 @@ struct ComparisonSection: View {
                 Chart(bars) { bar in
                     BarMark(x: .value("Size", Double(bar.bytes) / 1_048_576), y: .value("Codec", bar.name))
                         .foregroundStyle(bar.name.hasPrefix("Neural") ? AnyShapeStyle(.tint) : AnyShapeStyle(.gray.opacity(0.6)))
-                        .annotation(position: .trailing) {
-                            Text(ByteCountFormatter.string(fromByteCount: Int64(bar.bytes), countStyle: .binary)).font(.caption2).foregroundStyle(.secondary)
+                        .annotation(position: .top, alignment: .leading, spacing: 2) {
+                            Text("\(bar.name) · \(ByteCountFormatter.string(fromByteCount: Int64(bar.bytes), countStyle: .binary))")
+                                .font(.caption2).foregroundStyle(.secondary)
                         }
                 }
+                // Names sit above each bar: the default category axis drew them over the bars in a narrow inspector.
+                .chartYAxis(.hidden)
                 .chartXAxisLabel("MiB, whole mip chain")
-                .frame(height: 110)
+                .frame(height: 150)
                 Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 5) {
                     GridRow {
                         Text("").gridColumnAlignment(.leading)

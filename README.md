@@ -20,8 +20,16 @@ than the same set in BC7/BC5, and any texel can be decoded on its own with a few
   and decoded back, so you see size and quality side by side before you decide.
 - **Open format, drop-in decoders.** `.ntex` is a small documented container. Export the reference decoder, a Metal
   shader and a single-file C header, and decode in any engine: per sample in a material shader, or once on load.
-- **Apple-native, zero dependencies.** It trains on the GPU with Metal Performance Shaders Graph, or on the CPU with
-  Accelerate (bit-exact for a given seed). ImageIO reads PNG, TIFF and EXR at 8, 16 or 32 bits. The app uses SwiftUI
+- **Fast, and still Apple-native.** On the GPU, the whole training step (texel gather, network, latent scatter,
+  Adam) is Metal compute plus a Metal Performance Shaders Graph in one command buffer, queued step after step: about
+  19M texels/s on a base M5. The CPU path uses Accelerate and is bit-exact for a given seed.
+- **Packed maps, opacity and presets.** ORM/ARM/RMA/MRA, Unity MetallicSmoothness and Mask Map split per channel;
+  base-colour alpha becomes opacity. Quality+, Quality, Balanced and Compact presets, per-channel emphasis, and a
+  size-target mode that fits a byte budget.
+- **See it lit.** A 3D preview shows source and neural side by side on a sphere, cube or tiled plane.
+- **Libraries, not just materials.** A batch queue, saved projects, per-channel training charts, and HTML/CSV library
+  reports with a per-material verdict.
+- **No dependencies.** ImageIO reads PNG, TIFF and EXR at 8, 16 or 32 bits. The app uses SwiftUI
   with Liquid Glass. It needs macOS 27 on Apple silicon.
 
 ## What's included
@@ -30,12 +38,14 @@ than the same set in BC7/BC5, and any texel can be decoded on its own with a few
 | **Neural Texture Studio.app** | A Liquid Glass app: material import with role detection, a batch queue, live training charts, a zoomable comparison viewer with a texel inspector, quality tables, BC and ASTC comparisons, and export. |
 | `neural-texture` | The CLI: `demo`, `scan`, `train`, `batch`, `inspect`, `decode`, `export-decoder`. |
 | `NeuralTextureKit` | The Swift library: texture import, the trainer (GPU and CPU), the `.ntex` format, decoders, metrics and baselines. |
-| `Reference Decoder/` | `ntex_decode.metal`, `ntex_decoder.h` and `NTEX_FORMAT.md`, for your engine. |
+| `Reference Decoder/` | `ntex_decode.metal` (per thread), `ntex_decode_simd.metal` (Metal 4, SIMD-group matmul), `ntex_decoder.h` and `NTEX_FORMAT.md`, for your engine. |
+| `Integrations/` (source) | Unity, Godot and Unreal import samples with runtime decoders, plus test vectors. |
 | `Samples/WornPanels` | The demo material: procedural painted metal panels with all nine channels. |
 
 The app opens with the demo material, already trained, so you can compare at once or retrain it yourself.
 
 <p align="center"><img src="docs/images/04-training.png" width="900" alt="Training the demo material with live loss and PSNR charts and the wipe comparison"></p>
+<p align="center"><img src="docs/images/05-lit-preview.png" width="900" alt="The lit preview: source and neural spheres side by side"></p>
 
 ## Install
 Open the DMG and drag the app to Applications. The `neural-texture` tool is in the DMG's *Command Line Tool* folder;
@@ -51,7 +61,8 @@ or `nrm`; `Roughness`; `AO` or `Occlusion`; `Height` or `Displacement`; `Metalli
 - Normals are tangent space, OpenGL convention (+Y). Tick *DirectX normal* (or pass `--flip-green`) for -Y maps.
 - Maps are trained square, at the largest power of two that fits the largest map (16 to 8192). Other maps are
   resampled to that size.
-- Packed maps (ORM, ARM) aren't split automatically yet. Save the channels as separate grey images.
+- Packed maps (ORM, ARM, RMA, MRA, MetallicSmoothness, Mask Map) are split per channel, and smoothness is inverted
+  to roughness. A base colour's alpha becomes opacity when there is no opacity map.
 
 ## Quick start (CLI)
 ```sh
@@ -63,13 +74,16 @@ neural-texture batch Materials/* -o Compressed/         # a whole library
 neural-texture export-decoder MyEngine/ThirdParty/ntex
 ```
 
-`--density quality|balanced|compact` picks the latent density, `--length preview|standard|thorough` the training
-length, and `--backend gpu|cpu` the device.
+`--preset quality-plus|quality|balanced|compact` picks the density and network width, `--length
+preview|standard|thorough` the training length, `--backend gpu|cpu` the device, `--weight role=value` the channel
+emphasis, `--max-bytes 1M` / `--min-psnr 40` a size or quality target, and `--balance γ` the adaptive balance.
+`batch … --report-html report.html --report-csv report.csv` writes a library report.
 
 ## Latent density
 | Preset | Texels per latent (fine/coarse) | Bits per texel, all channels, whole mip chain | Use for |
 |---|---|---|---|
-| **Quality** | 2 / 4 | ≈ 26.8 | Hero and close-up materials: the quality operating point |
+| **Quality+** | 2 / 4, width 64 | ≈ 27–28.5 (the network is a larger share on small maps) | Hero materials; +1.6 dB over Quality on the demo, 2× decode cost |
+| **Quality** | 2 / 4 | ≈ 26.8 | Close-up materials: the quality operating point |
 | Balanced | 4 / 8 | ≈ 6.8 | Most environment materials |
 | Compact | 8 / 16 | ≈ 1.8 | Distant or low-frequency materials |
 
@@ -89,6 +103,10 @@ in each map's stored domain:
 At 2.4× smaller, the neural texture beats ASTC 4×4 on albedo, roughness, height and metallic. It trails on normals,
 AO and cavity, which carry the most high-frequency detail. Coarser mips lose a few dB more (see the app's quality
 table). Reproduce the table with `neural-texture train … --compare`.
+
+On the GPU the same material at 256² with the thorough schedule (8,000 steps of 32,768 texels) trains at 19.4M
+texels/s, 13.5 s per model. With adaptive balance on (the default), cavity gains 2.5 dB and AO 0.8 dB over a run
+without it, at the same mean.
 
 ## Using a model in an engine
 Copy `ntex_decode.metal` and `ntex_decoder.h` into your engine (`neural-texture export-decoder`, or **Export Reference
@@ -112,9 +130,11 @@ specified in [NTEX_FORMAT.md](Sources/NeuralTextureKit/Resources/Decoder/NTEX_FO
   channels each. A texel's features are the bilinear (wrapping) A and B latents, m/16, and a sin/cos encoding of its
   position inside the A cell. Two SiLU hidden layers of width 32 (or 64) then a linear output layer decode every
   channel.
-- **Training.** Each batch draws texels from a texel-count-balanced mip distribution, gathers latents on the CPU, and
-  runs the network forward and backward on the GPU (MPSGraph) or the CPU (Accelerate). Gradients are scattered back
-  to the touched latent cells. Adam uses a cosine-decayed rate and updates latents lazily. For the final 30% of steps
+- **Training.** Each batch draws texels from a texel-count-balanced mip distribution, gathers their latents, runs the
+  network forward and backward, and scatters gradients back to the touched latent cells. On the GPU every part is a
+  Metal kernel or an MPSGraph in one command buffer per step; on the CPU it is Accelerate. Adam uses a cosine-decayed
+  rate and updates latents lazily. Every 50 steps an adaptive balance scales each mip's draw probability and each
+  channel's loss weight by (its error / the average)^0.5, clamped to [0.5, 3]. For the final 30% of steps
   the run is quantization-aware: 8-bit latents and half-precision weights, with straight-through gradients. That way
   the exported model decodes the way it trained.
 - **Export.** Latents are stored as 8-bit codes with a per-grid, per-channel scale and offset. Weights are stored as

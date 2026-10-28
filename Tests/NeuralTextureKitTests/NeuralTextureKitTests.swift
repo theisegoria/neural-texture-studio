@@ -240,7 +240,8 @@ enum Trained {
         let folder = FileManager.default.temporaryDirectory.appending(path: "ntex-dec-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
         let files = try ReferenceDecoder.export(to: folder)
-        #expect(files.count == 3)
+        #expect(files.count == ReferenceDecoder.files.count)
+        #expect(try String(contentsOf: folder.appending(path: "ntex_decode_simd.metal"), encoding: .utf8).contains("ntex_decode_mip_simd"))
         #expect(try String(contentsOf: folder.appending(path: "ntex_decode.metal"), encoding: .utf8).contains("kernel void ntex_decode_mip"))
     }
 }

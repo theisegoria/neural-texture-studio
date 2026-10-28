@@ -83,8 +83,8 @@ final class ScreenshotTour: XCTestCase {
     func test8BatchQueue() throws {
         guard let queue = folders(["Hull Plates", "Rusted Deck", "Bay Doors"]) else { throw XCTSkip("NTS_BATCH_DIR is not set") }
         let app = launch(["-NTSDemoOnLaunch", "YES", "-NTSQueueFolders", queue, "-NTSTrainAll", "YES", "-NTSBackend", "cpu",
-                          "-NTSLength", "preview", "-NTSViewMode", "sideBySide", "-NTSChannel", "albedo"])
-        shoot(app, "08-batch-queue", after: 25)
+                          "-NTSLength", "standard", "-NTSViewMode", "sideBySide", "-NTSChannel", "albedo"])
+        shoot(app, "08-batch-queue", after: 30)
         app.terminate()
     }
 }

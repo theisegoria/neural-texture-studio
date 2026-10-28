@@ -53,8 +53,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.theisegoria.neuraltexturestudio
         ASSETCATALOG_COMPILER_APPICON_NAME: NeuralTextureStudio
         GENERATE_INFOPLIST_FILE: NO
-        MARKETING_VERSION: 1.0.0
-        CURRENT_PROJECT_VERSION: 1
+        MARKETING_VERSION: 1.1.0
+        CURRENT_PROJECT_VERSION: 2
     info:
       path: Support/Info.plist
       properties:

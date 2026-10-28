@@ -1,6 +1,7 @@
 #!/bin/zsh
 # Builds a release of Neural Texture Studio: the app and the neural-texture CLI, signed with a
-# Developer ID and the hardened runtime, in a DMG with the reference decoder and the demo material,
+# Developer ID and the hardened runtime, in a DMG with the reference decoder, the engine integration
+# kits and the demo material,
 # plus a SHA-256 file.
 #   Scripts/release.sh "Developer ID Application: Your Name (TEAMID)" [--notary-profile NAME]
 # With --notary-profile (a `xcrun notarytool store-credentials` profile) the DMG is notarized
@@ -32,6 +33,7 @@ ditto "$PRODUCTS/neural-texture" "$STAGE/Command Line Tool/neural-texture"
 [[ -d "$PRODUCTS/NeuralTextureStudio_NeuralTextureKit.bundle" ]] && \
   ditto "$PRODUCTS/NeuralTextureStudio_NeuralTextureKit.bundle" "$STAGE/Command Line Tool/NeuralTextureStudio_NeuralTextureKit.bundle"
 cp Sources/NeuralTextureKit/Resources/Decoder/* "$STAGE/Reference Decoder/"
+ditto Integrations "$STAGE/Engine Integrations"
 ditto Sources/NeuralTextureStudio/Resources/WornPanels "$STAGE/Samples/WornPanels"
 cp LICENSE "$STAGE/LICENSE.txt"
 ln -s /Applications "$STAGE/Applications"
