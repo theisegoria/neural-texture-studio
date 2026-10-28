@@ -86,6 +86,8 @@ struct TextureViewer: View {
                     Pane(image: images.source, label: "Source", camera: camera, extent: extent)
                 case .neural:
                     Pane(image: images.neural, label: neuralLabel, camera: camera, extent: extent, placeholder: neuralPlaceholder)
+                case .lit:
+                    LitPreview(document: document)
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)

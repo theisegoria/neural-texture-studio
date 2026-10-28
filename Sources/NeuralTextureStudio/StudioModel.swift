@@ -50,7 +50,7 @@ struct TrainingSample: Identifiable, Hashable {
 }
 
 enum ViewMode: String, CaseIterable, Identifiable {
-    case sideBySide, wipe, difference, source, neural
+    case sideBySide, wipe, difference, source, neural, lit
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -59,6 +59,7 @@ enum ViewMode: String, CaseIterable, Identifiable {
         case .difference: "Difference"
         case .source: "Source"
         case .neural: "Neural"
+        case .lit: "Lit Preview"
         }
     }
     var symbol: String {
@@ -68,6 +69,7 @@ enum ViewMode: String, CaseIterable, Identifiable {
         case .difference: "plusminus"
         case .source: "photo"
         case .neural: "brain"
+        case .lit: "light.max"
         }
     }
 }
