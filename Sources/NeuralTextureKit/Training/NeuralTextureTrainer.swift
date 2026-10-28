@@ -46,7 +46,11 @@ public final class NeuralTextureTrainer {
     private var parameters: [Float]
     private var parameterM: [Float], parameterV: [Float]
     private let outputWeights: [Float]
-    private let backend: MLPBackend
+    /// The CPU path's network backend; nil when the whole step runs on the GPU.
+    private let backend: MLPBackend?
+    private let gpu: GPUTrainingPipeline?
+    /// False when the latent and range pointers alias the GPU pipeline's shared buffers.
+    private let ownsLatents: Bool
     // Hot-loop state lives in raw allocations (see gatherBatch).
     private let latentStorage, latentM, latentV, latentGradient: UnsafeMutablePointer<Float>
     private let rangeLo, rangeScale: UnsafeMutablePointer<Float>
@@ -63,7 +67,7 @@ public final class NeuralTextureTrainer {
 
     public var totalSteps: Int { settings.steps }
     public var backendName: String {
-        if let g = backend as? GraphMLP { return "GPU · \(g.deviceName)" }
+        if let gpu { return "GPU · \(gpu.deviceName)" }
         return "CPU · Accelerate"
     }
 
@@ -103,9 +107,7 @@ public final class NeuralTextureTrainer {
         cellCount = cursor
         latentCount = cursor * NeuralTextureModel.latentChannels
         var rng = SplitMix64(seed: settings.seed ^ 0x6E74_6578_7472_6169)
-        latentStorage = Self.allocate((0..<latentCount).map { _ in 0.1 * rng.normal() })
-        latentM = Self.allocate(repeating: 0, latentCount); latentV = Self.allocate(repeating: 0, latentCount)
-        latentGradient = Self.allocate(repeating: 0, latentCount)
+        let initialLatents = (0..<latentCount).map { _ in 0.1 * rng.normal() }
         var params = [Float](repeating: 0, count: shape.parameterCount)
         for (l, dims) in shape.layers.enumerated() {
             let bound = 1 / Float(dims.inputs).squareRoot()
@@ -113,26 +115,47 @@ public final class NeuralTextureTrainer {
         }
         parameters = params
         parameterM = [Float](repeating: 0, count: params.count); parameterV = parameterM
-        rangeLo = Self.allocate(repeating: 0, table.count * 8); rangeScale = Self.allocate(repeating: 1, table.count * 8)
         outputWeights = target.layout.entries.flatMap { e in Array(repeating: settings.weight(for: e.role), count: e.components) }
         var offsets: [Int] = [], flat: [Float] = []
         for level in mips { offsets.append(flat.count); flat += level.texels }
-        targetStorage = Self.allocate(flat); targetOffsets = Self.allocate(offsets)
-        cornerCells = Self.allocate(repeating: 0, settings.batch * 8)
-        cornerWeights = Self.allocate(repeating: 0, settings.batch * 8)
-        bucketRecords = Self.allocate(repeating: 0, settings.batch * 8)
-        cellStamp = Self.allocate(repeating: -1, cursor)
+        targetOffsets = Self.allocate(offsets)
 
         backendKind = settings.backend.resolved
         if backendKind == .gpu {
-            backend = try GraphMLP(shape: shape, batch: settings.batch)
+            // The GPU owns the training state; the CPU-side pointers alias its shared buffers.
+            let netShape = shape, weights = outputWeights
+            let pipeline = try initialLatents.withUnsafeBufferPointer { lat in
+                try flat.withUnsafeBufferPointer { tex in
+                    try GPUTrainingPipeline(.init(shape: netShape, batch: settings.batch, size: target.size, latents: lat, cellCount: cursor,
+                                                  grids: table, mipCDF: cdf, texels: tex, texelOffsets: offsets, parameters: params,
+                                                  outputWeights: weights, seed: settings.seed))
+                }
+            }
+            gpu = pipeline; backend = nil; ownsLatents = false
+            latentStorage = pipeline.latents.contents().assumingMemoryBound(to: Float.self)
+            rangeLo = pipeline.rangeLo.contents().assumingMemoryBound(to: Float.self)
+            rangeScale = pipeline.rangeScale.contents().assumingMemoryBound(to: Float.self)
+            latentM = Self.allocate(repeating: 0, 1); latentV = Self.allocate(repeating: 0, 1); latentGradient = Self.allocate(repeating: 0, 1)
+            targetStorage = Self.allocate(repeating: 0, 1)
+            cornerCells = Self.allocate(repeating: 0, 1); cornerWeights = Self.allocate(repeating: 0, 1)
+            bucketRecords = Self.allocate(repeating: 0, 1); cellStamp = Self.allocate(repeating: -1, 1)
         } else {
-            backend = AccelerateMLP(shape: shape, batch: settings.batch)
+            gpu = nil; backend = AccelerateMLP(shape: shape, batch: settings.batch); ownsLatents = true
+            latentStorage = Self.allocate(initialLatents)
+            rangeLo = Self.allocate(repeating: 0, table.count * 8); rangeScale = Self.allocate(repeating: 1, table.count * 8)
+            latentM = Self.allocate(repeating: 0, latentCount); latentV = Self.allocate(repeating: 0, latentCount)
+            latentGradient = Self.allocate(repeating: 0, latentCount)
+            targetStorage = Self.allocate(flat)
+            cornerCells = Self.allocate(repeating: 0, settings.batch * 8)
+            cornerWeights = Self.allocate(repeating: 0, settings.batch * 8)
+            bucketRecords = Self.allocate(repeating: 0, settings.batch * 8)
+            cellStamp = Self.allocate(repeating: -1, cursor)
         }
     }
 
     deinit {
-        for p in [latentStorage, latentM, latentV, latentGradient, rangeLo, rangeScale, targetStorage, mipCDFStorage, cornerWeights] { p.deallocate() }
+        if ownsLatents { for p in [latentStorage, rangeLo, rangeScale] { p.deallocate() } }
+        for p in [latentM, latentV, latentGradient, targetStorage, mipCDFStorage, cornerWeights] { p.deallocate() }
         for p in [targetOffsets, gridFirst, gridExtent] { p.deallocate() }
         for p in [cornerCells, bucketRecords, cellStamp] { p.deallocate() }
     }
@@ -154,9 +177,14 @@ public final class NeuralTextureTrainer {
         let start = Date()
         let firstStep = step
         while step < settings.steps {
-            let loss = try runStep()
+            var loss = try runStep()
             step += 1
             if step % reportEvery == 0 || step == settings.steps {
+                if let gpu {
+                    // The only regular CPU-GPU sync point: up to `reportEvery` steps run back to back.
+                    try gpu.waitIdle()
+                    loss = gpu.loss(of: step - 1)
+                }
                 let elapsed = Date().timeIntervalSince(start)
                 let report = TrainingProgress(step: step, steps: settings.steps, loss: loss, elapsed: elapsed,
                                               samplesPerSecond: Double((step - firstStep) * settings.batch) / max(elapsed, 1e-6),
@@ -173,7 +201,19 @@ public final class NeuralTextureTrainer {
     /// One optimisation step; returns the mean weighted squared error of the batch.
     func runStep() throws -> Double {
         let quantized = isQuantizationAware
-        if quantized && (step == quantizeStep || (step - quantizeStep) % 64 == 0) { updateRanges() }
+        let refreshRanges = quantized && (step == quantizeStep || (step - quantizeStep) % 64 == 0)
+        let progress = Float(step) / Float(settings.steps)
+        let cosine = 0.5 * (1 + cos(Float.pi * progress))
+        let t = Float(step + 1)
+        let corr1 = 1 - pow(Adam.beta1, t), corr2 = 1 - pow(Adam.beta2, t)
+        if let gpu {
+            if refreshRanges { try gpu.waitIdle(); updateRanges() }
+            gpu.encodeStep(step, quantized: quantized, latentRate: settings.latentRate * cosine,
+                           networkRate: settings.networkRate * cosine, corr1: corr1, corr2: corr2)
+            return .nan
+        }
+        let backend = backend!
+        if refreshRanges { updateRanges() }
         gatherBatch(quantized: quantized)
         var effective = parameters
         if quantized {
@@ -181,11 +221,6 @@ public final class NeuralTextureTrainer {
         }
         var gradient = [Float](repeating: 0, count: shape.parameterCount)
         let loss = try backend.run(parameters: effective, outputWeights: outputWeights, parameterGradient: &gradient)
-
-        let progress = Float(step) / Float(settings.steps)
-        let cosine = 0.5 * (1 + cos(Float.pi * progress))
-        let t = Float(step + 1)
-        let corr1 = 1 - pow(Adam.beta1, t), corr2 = 1 - pow(Adam.beta2, t)
         let netRate = settings.networkRate * cosine
         for i in 0..<parameters.count {
             Adam.update(&parameters[i], gradient[i], &parameterM[i], &parameterV[i], rate: netRate, corr1: corr1, corr2: corr2)
@@ -198,7 +233,7 @@ public final class NeuralTextureTrainer {
 
     private func gatherBatch(quantized: Bool) {
         let B = settings.batch, F = shape.features, O = shape.outputs
-        let features = UncheckedSendable(backend.features), targets = UncheckedSendable(backend.targets)
+        let features = UncheckedSendable(backend!.features), targets = UncheckedSendable(backend!.targets)
         let seed = settings.seed, step = UInt64(self.step), size = target.size, mipCount = mips.count
         // Raw pointers only inside the parallel loop: touching Swift arrays there retains and releases
         // their storage per access, and the atomic refcount traffic serializes the threads.
@@ -265,7 +300,7 @@ public final class NeuralTextureTrainer {
             bucketRecords[cursor[p]] = Int32(r); cursor[p] += 1
         }
         let stamp = Int32(truncatingIfNeeded: step)
-        let dx = UncheckedSendable(backend.featureGradient)
+        let dx = UncheckedSendable(backend!.featureGradient)
         let L = UncheckedSendable(latentStorage), M = UncheckedSendable(latentM), V = UncheckedSendable(latentV)
         let G = UncheckedSendable(latentGradient), S = UncheckedSendable(cellStamp)
         let cells = UncheckedSendable(cornerCells), weights = UncheckedSendable(cornerWeights)
@@ -314,6 +349,10 @@ public final class NeuralTextureTrainer {
 
     /// The model as trained so far, quantized for export (U8 latents, half weights).
     public func makeModel() -> NeuralTextureModel {
+        if let gpu {
+            try? gpu.waitIdle()
+            parameters = gpu.parameters()
+        }
         updateRanges()
         var grids: [[NeuralTextureModel.LatentGrid]] = []
         for m in 0..<mips.count {

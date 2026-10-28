@@ -30,6 +30,10 @@ final class MaterialDocument: Identifiable {
     var trainingDevice: String?
     var trainingSeconds: Double?
     var isDemo = false
+    /// True when a reopened project's source folder or maps no longer exist: the model still loads.
+    var sourcesMissing = false
+    /// Settings restored from a project, applied by `load(_:)` instead of defaults for the loaded size.
+    var pendingSettings: TrainingSettings?
     /// Bumps whenever `decoded` changes so image caches refresh.
     var decodeGeneration = 0
 
@@ -40,13 +44,6 @@ final class MaterialDocument: Identifiable {
 
     var assignedRoles: [ChannelRole] { sources.compactMap(\.role).sorted() }
     var size: Int { target?.size ?? 0 }
-}
-
-struct TrainingSample: Identifiable, Hashable {
-    var step: Int
-    var loss: Double
-    var psnr: Double?
-    var id: Int { step }
 }
 
 enum ViewMode: String, CaseIterable, Identifiable {
@@ -96,6 +93,15 @@ final class StudioModel {
     var queue: [MaterialDocument.ID] = []
     private var stopFlag: StopFlag?
 
+    // Project (see ProjectSession.swift).
+    var projectURL: URL?
+    /// Bumped on structural edits (materials added or closed, sources reassigned, models trained).
+    var editCount = 0
+    var savedEditCount = 0
+    /// `project.json` as last saved or opened; settings edits are detected by comparing against it.
+    var savedProject: ProjectFile?
+    var recentProjects: [URL] = (UserDefaults.standard.stringArray(forKey: "NTSRecentProjects") ?? []).map { URL(filePath: $0) }
+
     var current: MaterialDocument? { documents.first { $0.id == selection } }
     var isTraining: Bool { trainingID != nil }
 
@@ -122,6 +128,7 @@ final class StudioModel {
     }
 
     func open(_ url: URL) {
+        if url.pathExtension.lowercased() == ProjectFile.fileExtension { openProject(url); return }
         if url.pathExtension.lowercased() == NTEXFormat.fileExtension { openModel(url); return }
         var isDirectory: ObjCBool = false
         if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue {
@@ -163,6 +170,7 @@ final class StudioModel {
 
     private func add(_ doc: MaterialDocument) {
         documents.append(doc)
+        editCount += 1
         select(doc.id)
     }
 
@@ -193,7 +201,10 @@ final class StudioModel {
                 let chain = target.mipChain()
                 await MainActor.run {
                     doc.target = target; doc.mipChain = chain
-                    doc.settings = TrainingSettings(density: doc.settings.density, quality: doc.length, size: target.size, backend: doc.settings.backend)
+                    doc.settings = doc.pendingSettings
+                        ?? TrainingSettings(density: doc.settings.density, quality: doc.length, size: target.size, backend: doc.settings.backend)
+                    doc.pendingSettings = nil
+                    doc.sourcesMissing = false
                     doc.state = wasTrained || doc.model != nil ? .trained : .ready
                     if self.selection == doc.id { self.select(doc.id) }
                     if doc.model != nil { self.decode(doc) }
@@ -221,12 +232,14 @@ final class StudioModel {
     private func resetAfterSourceChange(_ doc: MaterialDocument) {
         doc.model = nil; doc.decoded = []; doc.report = nil; doc.baselines = [:]; doc.history = []
         doc.decodeGeneration += 1
+        editCount += 1
         load(doc)
     }
 
     func close(_ id: MaterialDocument.ID) {
         if trainingID == id { stopTraining() }
         queue.removeAll { $0 == id }
+        if documents.contains(where: { $0.id == id }) { editCount += 1 }
         documents.removeAll { $0.id == id }
         if selection == id { select(documents.last?.id) }
     }
@@ -270,11 +283,13 @@ final class StudioModel {
 
     func setLength(_ doc: MaterialDocument, _ length: TrainingLength) {
         doc.length = length
+        editCount += 1
         if doc.size > 0 { doc.settings.steps = length.steps(size: doc.size, batch: doc.settings.batch) }
     }
 
     func setBackend(_ doc: MaterialDocument, _ backend: TrainingBackend) {
         doc.settings.backend = backend
+        editCount += 1
         doc.settings.batch = backend.resolved == .gpu ? 32768 : 8192
         if doc.size > 0 { doc.settings.steps = doc.length.steps(size: doc.size, batch: doc.settings.batch) }
     }
@@ -295,6 +310,7 @@ final class StudioModel {
         doc.progress = nil
         doc.model = nil
         doc.report = nil
+        editCount += 1
         let chain = doc.mipChain
         Task.detached(priority: .userInitiated) {
             do {
@@ -307,18 +323,22 @@ final class StudioModel {
                     if flag.isSet { return .stop }
                     let now = Date()
                     var psnr: Double?
+                    var rolePSNR: [ChannelRole: Double] = [:]
                     var snapshot: [[Float]]?
                     // A decoded snapshot every few seconds: live preview and PSNR on the real quantized model.
                     if now.timeIntervalSince(lastSnapshot) > 3 || p.step == p.steps {
                         lastSnapshot = now
                         let model = trainer.makeModel()
                         let decoded = Self.decodeAll(model)
-                        psnr = QualityReport.measure(decoded: [decoded[0]], against: [chain[0]]).meanPSNR()
+                        // Mip 0 only, from the snapshot already decoded: one pass gives the mean and every role.
+                        let report = QualityReport.measure(decoded: [decoded[0]], against: [chain[0]])
+                        psnr = report.meanPSNR()
+                        for role in report.roles { if let e = report.error(role) { rolePSNR[role] = e.psnr } }
                         snapshot = decoded
                     }
                     if psnr != nil || now.timeIntervalSince(lastUI) > 0.1 {
                         lastUI = now
-                        let sample = TrainingSample(step: p.step, loss: p.loss, psnr: psnr)
+                        let sample = TrainingSample(step: p.step, loss: p.loss, psnr: psnr, rolePSNR: rolePSNR)
                         Task { @MainActor in
                             doc.progress = p
                             doc.history.append(sample)
@@ -344,6 +364,7 @@ final class StudioModel {
         doc.trainingSeconds = seconds
         doc.state = .trained
         doc.modelURL = nil
+        if documents.contains(where: { $0 === doc }) { editCount += 1 }
         trainingID = nil
         stopFlag = nil
         decode(doc)

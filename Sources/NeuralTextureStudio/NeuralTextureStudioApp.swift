@@ -30,12 +30,25 @@ struct StudioCommands: Commands {
             Button("About Neural Texture Studio") { About.show() }
         }
         CommandGroup(replacing: .newItem) {
+            Button("New Project") { studio.newProject() }.keyboardShortcut("n")
+            Button("Open…") { ProjectPanels.open(studio) }.keyboardShortcut("o")
+            Menu("Open Recent") {
+                ForEach(studio.recentProjects, id: \.self) { url in
+                    Button(url.deletingPathExtension().lastPathComponent) { studio.open(url) }
+                }
+                if !studio.recentProjects.isEmpty { Divider() }
+                Button("Clear Menu") { studio.clearRecentProjects() }.disabled(studio.recentProjects.isEmpty)
+            }
+            Divider()
             Button("Import Material…") { OpenPanels.importFolder(studio) }.keyboardShortcut("i")
-            Button("Open Neural Texture…") { OpenPanels.openModel(studio) }.keyboardShortcut("o")
+            Button("Open Neural Texture…") { OpenPanels.openModel(studio) }
             Divider()
             Button("Demo Material") { studio.addDemo() }.keyboardShortcut("n", modifiers: [.command, .shift])
         }
         CommandGroup(replacing: .saveItem) {
+            Button("Save") { studio.saveProject() }.keyboardShortcut("s").disabled(studio.documents.isEmpty)
+            Button("Save As…") { studio.saveProjectAs() }.keyboardShortcut("s", modifiers: [.command, .shift]).disabled(studio.documents.isEmpty)
+            Divider()
             Button("Export Neural Texture…") { if let doc = studio.current { ExportPanels.model(studio, doc) } }
                 .keyboardShortcut("e").disabled(studio.current?.model == nil)
             Button("Export Reference Decoder…") { ExportPanels.decoder(studio) }
@@ -76,11 +89,13 @@ enum About {
 
 struct SettingsView: View {
     @AppStorage("NTSTrainingPanelExpanded") private var panelExpanded = true
+    @AppStorage(StudioModel.reopenLastSessionKey) private var reopenLastSession = true
 
     var body: some View {
         Form {
             Section("Workspace") {
                 Toggle("Expand the training panel", isOn: $panelExpanded)
+                Toggle("Reopen last session at launch", isOn: $reopenLastSession)
             }
             Section {
                 LabeledContent("GPU", value: MTLCreateSystemDefaultDevice()?.name ?? "Unavailable")

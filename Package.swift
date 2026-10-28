@@ -13,7 +13,7 @@ let package = Package(
         .executable(name: "NeuralTextureStudio", targets: ["NeuralTextureStudio"]),
     ],
     targets: [
-        .target(name: "NeuralTextureKit", resources: [.copy("Resources/Decoder")],
+        .target(name: "NeuralTextureKit", resources: [.copy("Resources/Decoder"), .copy("Resources/Training")],
                 swiftSettings: [.swiftLanguageMode(.v6)]),
         .executableTarget(name: "neural-texture", dependencies: ["NeuralTextureKit"], swiftSettings: [.swiftLanguageMode(.v6)]),
         .executableTarget(name: "NeuralTextureStudio", dependencies: ["NeuralTextureKit"], exclude: ["Resources"],

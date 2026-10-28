@@ -112,6 +112,7 @@ struct TrainingPanel: View {
     @Environment(StudioModel.self) private var studio
     let document: MaterialDocument
     @Binding var expanded: Bool
+    @AppStorage("NTSPSNRChartMode") private var chartMode: PSNRChartMode = .mean
 
     var body: some View {
         VStack(spacing: 0) {
@@ -133,7 +134,7 @@ struct TrainingPanel: View {
             if expanded {
                 HStack(spacing: 14) {
                     LossChart(history: document.history)
-                    PSNRChart(history: document.history, final: document.report?.meanPSNR())
+                    PSNRChart(history: document.history, report: document.report, mode: $chartMode, selectedRole: studio.channel)
                 }
                 .frame(height: 170)
                 .padding(.horizontal, 16).padding(.bottom, 14)
@@ -186,18 +187,101 @@ struct LossChart: View {
     }
 }
 
+/// What the PSNR chart plots.
+enum PSNRChartMode: String, CaseIterable, Identifiable {
+    case mean, perChannel, selected
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .mean: "Mean"
+        case .perChannel: "Per Channel"
+        case .selected: "Selected Channel"
+        }
+    }
+}
+
+extension ChannelRole {
+    /// One colour per role, shared by every per-channel chart.
+    var psnrChartColor: Color {
+        switch self {
+        case .albedo: .orange
+        case .normal: .blue
+        case .roughness: .gray
+        case .ambientOcclusion: .brown
+        case .height: .mint
+        case .metallic: .cyan
+        case .emissive: .yellow
+        case .bentNormal: .purple
+        case .cavity: .pink
+        }
+    }
+}
+
 struct PSNRChart: View {
     let history: [TrainingSample]
-    let final: Double?
+    let report: QualityReport?
+    @Binding var mode: PSNRChartMode
+    let selectedRole: ChannelRole
+
     var body: some View {
-        let points = history.filter { $0.psnr != nil }
         VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text("Mean PSNR, mip 0 (decoded snapshot)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                Spacer()
-                if let value = points.last?.psnr ?? final { Text(String(format: "%.2f dB", value)).font(.caption.monospacedDigit().weight(.semibold)) }
+            HStack(spacing: 6) {
+                Picker("PSNR", selection: $mode) {
+                    ForEach(PSNRChartMode.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .controlSize(.small)
+                .fixedSize()
+                .help("Plot the mean PSNR, every channel, or the channel shown in the viewer")
+                Text(caption).font(.caption.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
+                Spacer(minLength: 4)
+                if let value = headline { Text(String(format: "%.2f dB", value)).font(.caption.monospacedDigit().weight(.semibold)) }
             }
-            Chart(points) { s in
+            chart
+                .chartYScale(domain: .automatic(includesZero: false))
+                .chartXAxis { AxisMarks(values: .automatic(desiredCount: 5)) }
+                .overlay { if isEmpty { Text(emptyText).font(.callout).foregroundStyle(.tertiary) } }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var snapshots: [TrainingSample] { history.filter { $0.psnr != nil } }
+    private var roles: [ChannelRole] { Array(Set(snapshots.flatMap(\.rolePSNR.keys))).sorted() }
+
+    private var caption: String {
+        switch mode {
+        case .mean: "PSNR, mip 0 (decoded snapshot)"
+        case .perChannel: "PSNR per channel, mip 0"
+        case .selected: "\(selectedRole.title) PSNR, mip 0"
+        }
+    }
+
+    private var headline: Double? {
+        switch mode {
+        case .mean: snapshots.last?.psnr ?? report?.meanPSNR()
+        case .perChannel: nil
+        case .selected: snapshots.last?.rolePSNR[selectedRole] ?? report?.error(selectedRole)?.psnr
+        }
+    }
+
+    private var isEmpty: Bool {
+        switch mode {
+        case .mean: snapshots.isEmpty
+        case .perChannel: roles.isEmpty
+        case .selected: !snapshots.contains { $0.rolePSNR[selectedRole] != nil }
+        }
+    }
+
+    private var emptyText: String {
+        if !snapshots.isEmpty, mode != .mean { return "No per-channel PSNR in this history" }
+        return "Snapshots appear every few seconds while training"
+    }
+
+    @ViewBuilder private var chart: some View {
+        switch mode {
+        case .mean:
+            Chart(snapshots) { s in
                 LineMark(x: .value("Step", s.step), y: .value("PSNR", s.psnr ?? 0))
                     .interpolationMethod(.monotone)
                     .foregroundStyle(.green)
@@ -205,10 +289,30 @@ struct PSNRChart: View {
                     .symbolSize(14)
                     .foregroundStyle(.green)
             }
-            .chartYScale(domain: .automatic(includesZero: false))
-            .chartXAxis { AxisMarks(values: .automatic(desiredCount: 5)) }
-            .overlay { if points.isEmpty { Text("Snapshots appear every few seconds while training").font(.callout).foregroundStyle(.tertiary) } }
+        case .perChannel:
+            let roles = roles
+            Chart {
+                ForEach(roles) { role in
+                    ForEach(snapshots.filter { $0.rolePSNR[role] != nil }) { s in
+                        LineMark(x: .value("Step", s.step), y: .value("PSNR", s.rolePSNR[role] ?? 0), series: .value("Channel", role.title))
+                            .interpolationMethod(.monotone)
+                            .foregroundStyle(by: .value("Channel", role.title))
+                    }
+                }
+            }
+            .chartForegroundStyleScale(domain: roles.map(\.title), range: roles.map(\.psnrChartColor))
+            .chartLegend(position: .bottom, spacing: 4)
+        case .selected:
+            let points = snapshots.filter { $0.rolePSNR[selectedRole] != nil }
+            let color = selectedRole.psnrChartColor
+            Chart(points) { s in
+                LineMark(x: .value("Step", s.step), y: .value("PSNR", s.rolePSNR[selectedRole] ?? 0))
+                    .interpolationMethod(.monotone)
+                    .foregroundStyle(color)
+                PointMark(x: .value("Step", s.step), y: .value("PSNR", s.rolePSNR[selectedRole] ?? 0))
+                    .symbolSize(14)
+                    .foregroundStyle(color)
+            }
         }
-        .frame(maxWidth: .infinity)
     }
 }

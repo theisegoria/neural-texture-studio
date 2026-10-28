@@ -22,10 +22,10 @@ final class GraphMLP: MLPBackend {
     let targets: UnsafeMutablePointer<Float>
     let featureGradient: UnsafeMutablePointer<Float>
 
-    private let device: MTLDevice
-    private let queue: MTLCommandQueue
+    let device: MTLDevice
+    let queue: MTLCommandQueue
     private let graph = MPSGraph()
-    private let featureBuffer, targetBuffer, featureGradientBuffer, parameterBuffer, parameterGradientBuffer, weightBuffer, lossBuffer: MTLBuffer
+    let featureBuffer, targetBuffer, featureGradientBuffer, parameterBuffer, parameterGradientBuffer, weightBuffer, lossBuffer: MTLBuffer
     private let xTensor, tTensor, pTensor, wTensor: MPSGraphTensor
     private let lossTensor, dxTensor, dpTensor: MPSGraphTensor
     private let feeds: [MPSGraphTensor: MPSGraphTensorData]
@@ -83,7 +83,10 @@ final class GraphMLP: MLPBackend {
                    dpTensor: data(parameterGradientBuffer, dims(s.parameterCount))]
     }
 
-    deinit {}
+    /// Encodes the forward and backward pass into a command buffer shared with the training kernels.
+    func encode(to commandBuffer: MPSCommandBuffer) {
+        graph.encode(to: commandBuffer, feeds: feeds, targetOperations: nil, resultsDictionary: results, executionDescriptor: nil)
+    }
 
     var deviceName: String { device.name }
 

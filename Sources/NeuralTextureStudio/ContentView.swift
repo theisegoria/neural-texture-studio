@@ -32,7 +32,12 @@ struct ContentView: View {
             }
         }
         .onOpenURL { studio.open($0) }
-        .task { LaunchOptions.apply(to: studio) }
+        .background { ProjectEditedTracker() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in studio.autosaveSession() }
+        .task {
+            LaunchOptions.apply(to: studio)
+            studio.reopenLastSessionIfWanted()
+        }
     }
 }
 
@@ -150,7 +155,8 @@ struct MaterialRow: View {
     }
 
     private var symbol: String {
-        switch document.state {
+        if document.sourcesMissing { return "questionmark.folder" }
+        return switch document.state {
         case .queued: "clock"
         case .failed: "exclamationmark.triangle"
         default: document.model == nil ? "square.grid.3x3" : "square.grid.3x3.fill"
@@ -159,6 +165,10 @@ struct MaterialRow: View {
 
     private var detail: String {
         let size = document.size > 0 ? "\(document.size)² · " : ""
+        if document.sourcesMissing {
+            if let r = document.report { return String(format: "sources missing · %.1f dB", r.meanPSNR()) }
+            return "sources missing"
+        }
         switch document.state {
         case .loading: return "loading"
         case .ready: return size + "\(document.assignedRoles.count) channels · untrained"
