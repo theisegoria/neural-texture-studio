@@ -73,10 +73,12 @@ struct SourceRolesEditor: View {
     }
 
     /// The per-component toggle shows while editing is on, or when there is a free component to use.
+    /// Offered for packed maps, maps with alpha and unassigned maps; an ordinary single-role map (a grey
+    /// roughness map, say) does not show the toggle. Set the role to Unused to split a map detection missed.
     private var canSplit: Bool {
         if source.components != nil { return true }
-        let used = source.role?.components ?? 0
-        return used < (source.hasAlpha ? 4 : 3)
+        if source.role == nil { return true }
+        return source.hasAlpha && source.role!.components < 4
     }
 }
 

@@ -213,6 +213,7 @@ extension ChannelRole {
         case .emissive: .yellow
         case .bentNormal: .purple
         case .cavity: .pink
+        case .opacity: .indigo
         }
     }
 }

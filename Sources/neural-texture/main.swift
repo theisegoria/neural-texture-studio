@@ -11,6 +11,7 @@ USAGE
       Lists a folder's images and the channel role guessed for each.
   neural-texture train <folder> [-o model.ntex] [options]
       Trains a model for the material in <folder> (roles from file names).
+        --preset quality-plus|quality|balanced|compact   density and width together (Quality+ = 2/4, width 64)
         --density quality|balanced|compact   latent density (default quality, 2/4)
         --length preview|standard|thorough   training length (default standard)
         --steps N --batch N --seed N         explicit schedule
@@ -101,6 +102,10 @@ struct TrainOptions {
 
     @MainActor static func parse() throws -> TrainOptions {
         var o = TrainOptions()
+        if let p = option("--preset") {
+            guard let v = QualityPreset(rawValue: p) else { throw Failure(message: "unknown preset \(p) (quality-plus, quality, balanced, compact)") }
+            o.density = v.density; o.hidden = v.hiddenWidth
+        }
         if let d = option("--density") { guard let v = LatentDensity(rawValue: d) else { throw Failure(message: "unknown density \(d)") }; o.density = v }
         if let l = option("--length") { guard let v = TrainingLength(rawValue: l) else { throw Failure(message: "unknown length \(l)") }; o.length = v }
         o.steps = option("--steps").flatMap(Int.init); o.batch = option("--batch").flatMap(Int.init)
@@ -166,7 +171,7 @@ func loadMaterial(_ folder: URL, _ o: TrainOptions) throws -> MaterialTarget {
         }
         if o.flips.contains(name) { sources[i].flipGreen = true }
     }
-    for s in sources { print("  \(pad(s.url.lastPathComponent, 36)) \(s.role?.title ?? "(unassigned)")\(s.flipGreen ? " (DirectX green)" : "")") }
+    for s in sources { print("  \(pad(s.url.lastPathComponent, 36)) \(s.roles.isEmpty ? "(unassigned)" : s.roles.map(\.title).joined(separator: " + "))\(s.flipGreen ? " (DirectX green)" : "")") }
     return try MaterialImporter.makeTarget(name: folder.lastPathComponent, sources: sources, sizeLimit: o.maxSize)
 }
 
@@ -258,7 +263,7 @@ do {
     case "scan":
         guard let path = args.first else { throw Failure(message: "scan needs a folder") }
         for s in try ChannelDetection.scan(folder: url(path)) {
-            print("\(pad(s.url.lastPathComponent, 40)) \(s.role?.rawValue ?? "-")\(s.flipGreen ? " (DirectX green)" : "")")
+            print("\(pad(s.url.lastPathComponent, 40)) \(s.roles.isEmpty ? "-" : s.roles.map(\.rawValue).joined(separator: "+"))\(s.flipGreen ? " (DirectX green)" : "")")
         }
     case "train":
         let output = option("-o")

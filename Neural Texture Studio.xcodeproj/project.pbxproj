@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0110E9F9F9D67D210B54D5FB /* ChannelsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CD84955F5B521A3C75C5891 /* ChannelsSection.swift */; };
 		03E382AEB31E1D0268ACE591 /* StudioModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E69EFC285787DE058834219D /* StudioModel.swift */; };
 		13167066FD7C488885F2C237 /* ProjectSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 064320282E2B8E6FBF1821A8 /* ProjectSession.swift */; };
 		1F8DFF24AD5B6D1EC789DBF0 /* NeuralTextureStudioApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8815CF2D5091893B995CD3D9 /* NeuralTextureStudioApp.swift */; };
@@ -21,6 +22,7 @@
 		BB4E604DBA173D1E96B8EACF /* InspectorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23675897FC396C887F10345E /* InspectorView.swift */; };
 		BCCB474F2071CFFAD175F8F9 /* StudioModel+Reports.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FC41DB4A965E47F0B9C5345 /* StudioModel+Reports.swift */; };
 		BF5648DFD598D259B717499E /* LitPreviewTextures.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C7363355763299A284BE3BC /* LitPreviewTextures.swift */; };
+		D436D3E51EB6D61977EFF41A /* StudioModel+Channels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62A8A7DC2AF145CBF1EF34BF /* StudioModel+Channels.swift */; };
 		D6237C71801B504B57C46307 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E785B844A04472AEFAE56F0 /* main.swift */; };
 		EC60876CA098EC220E890E33 /* LitPreviewScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82336A1BD93E242187F33120 /* LitPreviewScene.swift */; };
 		F12139833048F038945EFC60 /* WornPanels.ntex in Resources */ = {isa = PBXBuildFile; fileRef = 2E29F64D8991C42D8E0095B8 /* WornPanels.ntex */; };
@@ -46,8 +48,10 @@
 		23675897FC396C887F10345E /* InspectorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InspectorView.swift; sourceTree = "<group>"; };
 		2E29F64D8991C42D8E0095B8 /* WornPanels.ntex */ = {isa = PBXFileReference; path = WornPanels.ntex; sourceTree = "<group>"; };
 		3454B59B03E7A71DC9319FEE /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		3CD84955F5B521A3C75C5891 /* ChannelsSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChannelsSection.swift; sourceTree = "<group>"; };
 		3E785B844A04472AEFAE56F0 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		45A1730CF79F58E6A6C7FD43 /* NeuralTextureCLI */ = {isa = PBXFileReference; includeInIndex = 0; path = NeuralTextureCLI; sourceTree = BUILT_PRODUCTS_DIR; };
+		62A8A7DC2AF145CBF1EF34BF /* StudioModel+Channels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StudioModel+Channels.swift"; sourceTree = "<group>"; };
 		754D7BB1161CC91AECC9212C /* NeuralTextureStudioApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NeuralTextureStudioApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		776B84589EB3F1BFEA78916F /* TextureViewer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextureViewer.swift; sourceTree = "<group>"; };
 		82336A1BD93E242187F33120 /* LitPreviewScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LitPreviewScene.swift; sourceTree = "<group>"; };
@@ -94,6 +98,7 @@
 		64494A8B53B212A7D2991A5F /* NeuralTextureStudio */ = {
 			isa = PBXGroup;
 			children = (
+				3CD84955F5B521A3C75C5891 /* ChannelsSection.swift */,
 				3454B59B03E7A71DC9319FEE /* ContentView.swift */,
 				05C718BE4D1F9309DDA7A4BA /* ImportSheet.swift */,
 				23675897FC396C887F10345E /* InspectorView.swift */,
@@ -103,6 +108,7 @@
 				8815CF2D5091893B995CD3D9 /* NeuralTextureStudioApp.swift */,
 				064320282E2B8E6FBF1821A8 /* ProjectSession.swift */,
 				E69EFC285787DE058834219D /* StudioModel.swift */,
+				62A8A7DC2AF145CBF1EF34BF /* StudioModel+Channels.swift */,
 				8FC41DB4A965E47F0B9C5345 /* StudioModel+Reports.swift */,
 				776B84589EB3F1BFEA78916F /* TextureViewer.swift */,
 				E962B8FC84103FC01462A680 /* Workspace.swift */,
@@ -315,6 +321,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				0110E9F9F9D67D210B54D5FB /* ChannelsSection.swift in Sources */,
 				8B7B5B39A350D88C0B3827EE /* ContentView.swift in Sources */,
 				5DF6D81FE542C7AFFFC876C9 /* ImportSheet.swift in Sources */,
 				BB4E604DBA173D1E96B8EACF /* InspectorView.swift in Sources */,
@@ -323,6 +330,7 @@
 				BF5648DFD598D259B717499E /* LitPreviewTextures.swift in Sources */,
 				1F8DFF24AD5B6D1EC789DBF0 /* NeuralTextureStudioApp.swift in Sources */,
 				13167066FD7C488885F2C237 /* ProjectSession.swift in Sources */,
+				D436D3E51EB6D61977EFF41A /* StudioModel+Channels.swift in Sources */,
 				BCCB474F2071CFFAD175F8F9 /* StudioModel+Reports.swift in Sources */,
 				03E382AEB31E1D0268ACE591 /* StudioModel.swift in Sources */,
 				FD11E452B48614EA7EBCDC54 /* TextureViewer.swift in Sources */,

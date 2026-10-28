@@ -42,7 +42,7 @@ final class MaterialDocument: Identifiable {
         settings = TrainingSettings()
     }
 
-    var assignedRoles: [ChannelRole] { sources.compactMap(\.role).sorted() }
+    var assignedRoles: [ChannelRole] { Array(Set(sources.flatMap(\.roles))).sorted() }
     var size: Int { target?.size ?? 0 }
 }
 

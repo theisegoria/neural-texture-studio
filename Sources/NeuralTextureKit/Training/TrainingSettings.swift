@@ -91,3 +91,38 @@ public enum TrainingLength: String, CaseIterable, Codable, Sendable, Identifiabl
         }
     }
 }
+
+/// Named latent density and network width pairs. Quality+ widens the network to 64: on the 256² demo
+/// it gains 1.6 dB mean PSNR (1.9 dB on cavity) for 4% more bytes, at twice the decode cost.
+public enum QualityPreset: String, CaseIterable, Codable, Sendable, Identifiable {
+    case qualityPlus = "quality-plus", quality, balanced, compact
+    public var id: String { rawValue }
+    public var title: String {
+        switch self {
+        case .qualityPlus: "Quality+"
+        case .quality: "Quality"
+        case .balanced: "Balanced"
+        case .compact: "Compact"
+        }
+    }
+    public var density: LatentDensity {
+        switch self {
+        case .qualityPlus, .quality: .quality
+        case .balanced: .balanced
+        case .compact: .compact
+        }
+    }
+    public var hiddenWidth: Int { self == .qualityPlus ? 64 : 32 }
+    public var detail: String { "\(density.divisors.a)/\(density.divisors.b) · width \(hiddenWidth)" }
+
+    /// The preset matching a density and width, if any.
+    public init?(density: LatentDensity, hiddenWidth: Int) {
+        guard let match = Self.allCases.first(where: { $0.density == density && $0.hiddenWidth == hiddenWidth }) else { return nil }
+        self = match
+    }
+
+    public func apply(to settings: inout TrainingSettings) {
+        settings.density = density
+        settings.hiddenWidth = hiddenWidth
+    }
+}

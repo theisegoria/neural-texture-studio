@@ -95,7 +95,8 @@ enum LitTextures {
         if let t = try await texture("roughness", .raw) { m.roughness = .init(scale: 1, texture: t) } else { m.roughness = 0.5 }
         if let t = try await texture("metallic", .raw) { m.metallic = .init(scale: 1, texture: t) } else { m.metallic = 0.0 }
         if let t = try await texture("ambientOcclusion", .raw) { m.ambientOcclusion = .init(texture: t) }
-        if let t = try await texture("emissive", .color) { m.emissiveColor = .init(color: .white, texture: t) }
+        // Texture only: with a white colour multiplier RealityKit lit the whole surface as white emission.
+        if let t = try await texture("emissive", .color) { m.emissiveColor = .init(texture: t) }
         // No opacity role exists yet; picked up automatically if one is added under this name.
         if let t = try await texture("opacity", .raw) { m.blending = .transparent(opacity: .init(scale: 1, texture: t)) }
         return m
@@ -133,24 +134,24 @@ enum LitLighting: String, CaseIterable, Identifiable, Sendable {
     /// Illuminance in lux and linear colour.
     var key: (lux: Float, color: SIMD3<Float>) {
         switch self {
-        case .studio: (4200, SIMD3(1.0, 0.97, 0.92))
-        case .sunset: (5200, SIMD3(1.0, 0.62, 0.34))
-        case .overcast: (1300, SIMD3(0.92, 0.95, 1.0))
+        case .studio: (1600, SIMD3(1.0, 0.97, 0.92))
+        case .sunset: (2000, SIMD3(1.0, 0.62, 0.34))
+        case .overcast: (500, SIMD3(0.92, 0.95, 1.0))
         }
     }
     var fill: (lux: Float, color: SIMD3<Float>) {
         switch self {
-        case .studio: (1100, SIMD3(0.85, 0.9, 1.0))
-        case .sunset: (700, SIMD3(0.45, 0.55, 0.95))
-        case .overcast: (500, SIMD3(0.9, 0.92, 0.95))
+        case .studio: (420, SIMD3(0.85, 0.9, 1.0))
+        case .sunset: (270, SIMD3(0.45, 0.55, 0.95))
+        case .overcast: (190, SIMD3(0.9, 0.92, 0.95))
         }
     }
     /// IBL exposure (RealityKit's `intensityExponent`, in EV).
     var iblExposure: Float {
         switch self {
-        case .studio: 0.3
-        case .sunset: 0.2
-        case .overcast: 0.8
+        case .studio: -0.5
+        case .sunset: -0.6
+        case .overcast: 0.0
         }
     }
 

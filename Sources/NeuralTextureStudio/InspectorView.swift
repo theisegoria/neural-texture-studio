@@ -28,6 +28,13 @@ struct TrainingSection: View {
     var body: some View {
         let locked = studio.trainingID == document.id
         Section("Training") {
+            Picker("Preset", selection: Binding(get: { QualityPreset(density: document.settings.density, hiddenWidth: document.settings.hiddenWidth) },
+                                                set: { if let p = $0 { p.apply(to: &document.settings) } })) {
+                ForEach(QualityPreset.allCases) { p in Text("\(p.title) (\(p.detail))").tag(QualityPreset?.some(p)) }
+                if QualityPreset(density: document.settings.density, hiddenWidth: document.settings.hiddenWidth) == nil {
+                    Text("Custom").tag(QualityPreset?.none)
+                }
+            }
             Picker("Latent density", selection: Binding(get: { document.settings.density }, set: { document.settings.density = $0 })) {
                 ForEach(LatentDensity.allCases) { d in Text("\(d.title) (\(d.divisors.a)/\(d.divisors.b))").tag(d) }
             }

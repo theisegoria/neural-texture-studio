@@ -194,9 +194,7 @@ final class LitScene {
 
         if environments[preset] == nil {
             let image = await Task.detached(priority: .userInitiated) { LitTextures.environmentImage(preset) }.value
-            if let image, let env = try? await EnvironmentResource(equirectangular: image, options: .init(samplingQuality: .normal)) {
-                environments[preset] = env
-            }
+            if let image { environments[preset] = try? await EnvironmentResource(equirectangular: image, options: .init(samplingQuality: .normal)) }
         }
         guard lighting == preset else { return }
         if let env = environments[preset] {
