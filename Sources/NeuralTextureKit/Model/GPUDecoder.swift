@@ -1,10 +1,14 @@
 import Foundation
 import Metal
 
-/// Decodes models on the GPU with the shipped reference shader (`ntex_decode.metal`), compiled at
-/// run time from the kit's resources, so the app always exercises the exact decoder it exports.
+/// Decodes models on the GPU with the shipped reference shaders, compiled at run time from the kit's
+/// resources, so the app always exercises the exact decoders it exports. The SIMD-group decoder
+/// (`ntex_decode_simd.metal`, matrix products through Metal Performance Primitives) is used when it
+/// compiles; the per-thread decoder (`ntex_decode.metal`) is the fallback.
 public final class GPUDecoder: @unchecked Sendable {
+    public enum Kernel: Sendable { case simdGroup, perThread }
     public let device: MTLDevice
+    public let kernel: Kernel
     private let queue: MTLCommandQueue
     private let pipeline: MTLComputePipelineState
 
@@ -17,12 +21,27 @@ public final class GPUDecoder: @unchecked Sendable {
         var gridOffset = [UInt32](repeating: 0, count: 32)
     }
 
-    public init(device: MTLDevice? = MTLCreateSystemDefaultDevice()) throws {
+    public init(device: MTLDevice? = MTLCreateSystemDefaultDevice(), preferring preferred: Kernel = .simdGroup) throws {
         guard let device, let queue = device.makeCommandQueue() else { throw GPUTrainingError.unavailable }
         self.device = device; self.queue = queue
-        let library = try device.makeLibrary(source: try ReferenceDecoder.source("ntex_decode.metal"), options: nil)
-        guard let function = library.makeFunction(name: "ntex_decode_mip") else { throw CocoaError(.featureUnsupported) }
-        pipeline = try device.makeComputePipelineState(function: function)
+        let base = try ReferenceDecoder.source("ntex_decode.metal")
+        if preferred == .simdGroup, let simd = try? Self.simdPipeline(device: device, base: base) {
+            pipeline = simd; kernel = .simdGroup
+        } else {
+            let library = try device.makeLibrary(source: base, options: nil)
+            guard let function = library.makeFunction(name: "ntex_decode_mip") else { throw CocoaError(.featureUnsupported) }
+            pipeline = try device.makeComputePipelineState(function: function); kernel = .perThread
+        }
+    }
+
+    private static func simdPipeline(device: MTLDevice, base: String) throws -> MTLComputePipelineState {
+        // The SIMD file includes the per-thread one; inline it for a single-source run-time compile.
+        let simd = try ReferenceDecoder.source("ntex_decode_simd.metal").replacingOccurrences(of: "#include \"ntex_decode.metal\"", with: base)
+        let options = MTLCompileOptions()
+        options.languageVersion = .version4_0
+        let library = try device.makeLibrary(source: simd, options: options)
+        guard let function = library.makeFunction(name: "ntex_decode_mip_simd") else { throw CocoaError(.featureUnsupported) }
+        return try device.makeComputePipelineState(function: function)
     }
 
     /// Byte offsets of the layers and grids inside the encoded file (the same walk as `ntex_parse`).
@@ -64,9 +83,14 @@ public final class GPUDecoder: @unchecked Sendable {
             var m = UInt32(mip)
             encoder.setBytes(&m, length: 4, index: 2)
             encoder.setBuffer(out, offset: 0, index: 3)
-            let width = pipeline.threadExecutionWidth, height = max(1, pipeline.maxTotalThreadsPerThreadgroup / width)
-            encoder.dispatchThreads(MTLSize(width: extent, height: extent, depth: 1),
-                                    threadsPerThreadgroup: MTLSize(width: min(width, extent), height: min(height, extent), depth: 1))
+            if kernel == .simdGroup {
+                encoder.dispatchThreadgroups(MTLSize(width: (extent * extent + 31) / 32, height: 1, depth: 1),
+                                             threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))
+            } else {
+                let width = pipeline.threadExecutionWidth, height = max(1, pipeline.maxTotalThreadsPerThreadgroup / width)
+                encoder.dispatchThreads(MTLSize(width: extent, height: extent, depth: 1),
+                                        threadsPerThreadgroup: MTLSize(width: min(width, extent), height: min(height, extent), depth: 1))
+            }
             encoder.endEncoding()
             outputs.append(out)
         }

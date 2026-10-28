@@ -1,10 +1,10 @@
 import Foundation
 
-/// The `.ntex` container (version 1.0). Everything is little-endian; see docs/NTEX_FORMAT.md.
+/// The `.ntex` container (version 1.0, or 1.1 when the opacity role is present). Everything is little-endian; see docs/NTEX_FORMAT.md.
 ///
 ///     Header, 64 bytes
 ///       0  char[4]  magic "NTEX"
-///       4  u16      major version (1)        6  u16  minor version (0)
+///       4  u16      major version (1)        6  u16  minor version (0, or 1 with role 9 opacity)
 ///       8  u32      size (mip 0 extent, square power of two, 16...8192)
 ///      12  u32      mip count (log2(size) - 3)
 ///      16  u32      latent channels per grid (8)
@@ -22,7 +22,17 @@ public enum NTEXFormat {
     public static let fileExtension = "ntex"
     public static let magic: [UInt8] = Array("NTEX".utf8)
     public static let majorVersion: UInt16 = 1
-    public static let minorVersion: UInt16 = 0
+    /// The newest minor version this code reads and writes.
+    public static let currentMinorVersion: UInt16 = 1
+    /// Minor version 1 added role code 9 (opacity). Files without it stay 1.0 so older readers load them.
+    public static func minorVersion(for layout: ChannelLayout) -> UInt16 {
+        layout.roles.contains(.opacity) ? 1 : 0
+    }
+    /// The minor version stored in an encoded file's header.
+    public static func minorVersion(of data: Data) throws -> UInt16 {
+        guard data.count >= headerBytes, Array(data.prefix(4)) == magic else { throw ReadError.notNTEX }
+        return UInt16(data[data.startIndex + 6]) | UInt16(data[data.startIndex + 7]) << 8
+    }
     public static let headerBytes = 64
 
     public enum ReadError: LocalizedError, Equatable {
@@ -41,7 +51,7 @@ public enum NTEXFormat {
     public static func encode(_ model: NeuralTextureModel) -> Data {
         var w = ByteWriter()
         let name = Array(model.name.utf8.prefix(1024))
-        w.bytes(magic); w.u16(majorVersion); w.u16(minorVersion)
+        w.bytes(magic); w.u16(majorVersion); w.u16(minorVersion(for: model.layout))
         for v in [model.size, model.mips, NeuralTextureModel.latentChannels, model.aDivisor, model.bDivisor,
                   NeuralTextureModel.featureCount, model.hiddenWidth, model.outputs, model.layers.count,
                   model.layout.entries.count, name.count, 0] { w.u32(UInt32(v)) }
@@ -72,6 +82,8 @@ public enum NTEXFormat {
     public static func decode(_ data: Data) throws -> NeuralTextureModel {
         var r = ByteReader(data: data)
         guard data.count >= headerBytes + 4, try r.bytes(4) == magic else { throw ReadError.notNTEX }
+        // Any minor is accepted (minors only add role codes or flag meanings); unknown role codes are
+        // rejected below as a malformed channel table.
         let major = try r.u16(); _ = try r.u16()
         guard major == majorVersion else { throw ReadError.unsupportedVersion(Int(major)) }
         guard CRC32.checksum(data.prefix(data.count - 4)) == data.suffix(4).withUnsafeBytes({ UInt32(littleEndian: $0.loadUnaligned(as: UInt32.self)) })

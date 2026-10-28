@@ -111,7 +111,7 @@ enum Trained {
         defer { try? FileManager.default.removeItem(at: folder) }
         try DemoMaterial.write(to: folder, size: 64)
         let sources = try ChannelDetection.scan(folder: folder)
-        #expect(Set(sources.compactMap(\.role)) == Set(ChannelRole.allCases))
+        #expect(Set(sources.compactMap(\.role)) == Set(ChannelRole.allCases).subtracting([.opacity]))  // the demo is opaque
         let target = try MaterialImporter.makeTarget(name: "Demo", sources: sources)
         let expected = DemoMaterial.target(size: 64)
         #expect(target.layout == expected.layout && target.size == 64)
@@ -219,13 +219,20 @@ enum Trained {
 
     @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil && ProcessInfo.processInfo.environment["NTEX_SKIP_GPU"] == nil))
     func metalShaderMatchesSwiftDecoder() throws {
-        let decoded = try GPUDecoder().decodeAll(Trained.model)
+        try checkGPUDecoder(.perThread)
+        try checkGPUDecoder(.simdGroup)
+    }
+
+    func checkGPUDecoder(_ kernel: GPUDecoder.Kernel) throws {
+        let gpu = try GPUDecoder(preferring: kernel)
+        #expect(gpu.kernel == kernel, "the \(kernel) decoder did not compile")
+        let decoded = try gpu.decodeAll(Trained.model)
         #expect(decoded.count == Trained.model.mips)
         for mip in 0..<Trained.model.mips {
             let cpu = Trained.model.decodeMip(mip)
             var worst: Float = 0
             for (a, b) in zip(decoded[mip], cpu) { worst = max(worst, abs(a - b)) }
-            #expect(worst < 1e-3, "mip \(mip) worst \(worst)")
+            #expect(worst < 1e-3, "\(kernel) mip \(mip) worst \(worst)")
         }
     }
 

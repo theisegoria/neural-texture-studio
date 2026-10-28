@@ -108,6 +108,7 @@ public enum DemoMaterial {
         case .emissive: "WornPanels_Emissive.png"
         case .bentNormal: "WornPanels_BentNormal.png"
         case .cavity: "WornPanels_Cavity.png"
+        case .opacity: "WornPanels_Opacity.png"
         }
     }
 

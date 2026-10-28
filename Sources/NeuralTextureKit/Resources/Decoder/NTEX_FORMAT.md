@@ -23,7 +23,7 @@ reference implementations, and both are MIT-licensed.
 |---|---|---|
 | 0 | char[4] | Magic `NTEX` |
 | 4 | u16 | Major version: 1. Readers reject other majors. |
-| 6 | u16 | Minor version: 0. Readers accept any minor. |
+| 6 | u16 | Minor version: 0, or 1 when the channel table uses role 9 (opacity). Readers accept any minor. |
 | 8 | u32 | `size`: mip-0 extent (square, a power of two, 16 to 8192) |
 | 12 | u32 | `mips`: log2(size) - 3 trained levels, mip m has extent size >> m (down to 16) |
 | 16 | u32 | Latent channels per grid: 8 |
@@ -67,6 +67,7 @@ Then, in order:
 | 6 | emissive | 3 | 1 sRGB |
 | 7 | bent normal (tangent space, +Y) | 3 | 2 unit vector |
 | 8 | cavity | 1 | 0 linear |
+| 9 | opacity (alpha / coverage; minor version 1) | 1 | 0 linear |
 
 Decoded values are in each map's stored domain, nominally [0, 1]; clamp them before use.
 
@@ -118,6 +119,7 @@ about 64 bits.
 
 ## Versioning
 
-New minor versions only add meaning to reserved fields or to the flags, so readers that do not know
-them still decode correctly. Any change to the layout or the decoding arithmetic bumps the major
+New minor versions only add meaning to reserved fields, to the flags or to role codes, so readers
+that do not know them still decode correctly, or reject a channel whose role code they do not know.
+Minor 1 added role 9 (opacity); writers emit minor 0 for files without it. Any change to the layout or the decoding arithmetic bumps the major
 version.

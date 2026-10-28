@@ -52,10 +52,10 @@ static inline NTEXGridView ntexGrid(device const uchar *file, constant NTEXGPUPa
 
 static inline float ntexSilu(float x) { return x / (1.0f + exp(-x)); }
 
-/// Decodes `p.outputs` values for one trained mip at a UV into `out`.
-static inline void ntexDecodeUV(device const uchar *file, constant NTEXGPUParams &p, uint mip, float2 uv,
-                                thread float *out) {
-    float features[NTEX_FEATURES];
+/// The 25 network inputs of one trained mip at a UV: bilinear A and B latents, mip / 16 and the
+/// sin/cos encoding of the position inside the A cell.
+static inline void ntexFeatures(device const uchar *file, constant NTEXGPUParams &p, uint mip, float2 uv,
+                                thread float *features) {
     float2 f = 0.0f;
     for (uint kind = 0; kind < 2; ++kind) {
         NTEXGridView g = ntexGrid(file, p, mip, kind);
@@ -79,7 +79,13 @@ static inline void ntexDecodeUV(device const uchar *file, constant NTEXGPUParams
     features[16] = float(mip) / 16.0f;
     features[17] = sin(tau * f.x); features[18] = cos(tau * f.x); features[19] = sin(2 * tau * f.x); features[20] = cos(2 * tau * f.x);
     features[21] = sin(tau * f.y); features[22] = cos(tau * f.y); features[23] = sin(2 * tau * f.y); features[24] = cos(2 * tau * f.y);
+}
 
+/// Decodes `p.outputs` values for one trained mip at a UV into `out`.
+static inline void ntexDecodeUV(device const uchar *file, constant NTEXGPUParams &p, uint mip, float2 uv,
+                                thread float *out) {
+    float features[NTEX_FEATURES];
+    ntexFeatures(file, p, mip, uv, features);
     float a[NTEX_MAX_HIDDEN], b[NTEX_MAX_HIDDEN];
     const uint H = p.hidden, O = p.outputs;
     {   // Layer 0: features -> a.

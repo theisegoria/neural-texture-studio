@@ -79,13 +79,19 @@ public struct MaterialTarget: Sendable {
     }
 }
 
-public enum MaterialImportError: LocalizedError {
+public enum MaterialImportError: LocalizedError, Equatable {
     case noChannels, duplicateRole(ChannelRole), tooSmall(Int)
+    /// A colour or vector role assigned to a single component of a packed map.
+    case vectorComponent(ChannelRole)
+    /// A component assigned its own role although the map's whole-map role already reads it.
+    case overlappingComponent(String, Int)
     public var errorDescription: String? {
         switch self {
         case .noChannels: "Assign a role to at least one texture."
         case .duplicateRole(let role): "Two textures are assigned to \(role.title)."
         case .tooSmall(let size): "Textures must be at least 16 x 16 (largest is \(size))."
+        case .vectorComponent(let role): "\(role.title) needs three components; it cannot come from one channel of a packed map."
+        case .overlappingComponent(let file, let c): "\(file) uses its \(ChannelSource.componentNames[c]) channel twice."
         }
     }
 }
@@ -103,19 +109,30 @@ public enum MaterialImporter {
         return size
     }
 
-    /// Loads, resamples and encodes the assigned maps. Unassigned sources are ignored.
+    /// Loads, resamples and encodes the assigned maps. Unassigned sources are ignored. Each file is
+    /// loaded once; packed components are extracted (and inverted where asked) into scalar maps.
     public static func makeTarget(name: String, sources: [ChannelSource], sizeLimit: Int? = nil) throws -> MaterialTarget {
-        let assigned = sources.filter { $0.role != nil }
-        guard !assigned.isEmpty else { throw MaterialImportError.noChannels }
-        var seen = Set<ChannelRole>()
-        for s in assigned { if !seen.insert(s.role!).inserted { throw MaterialImportError.duplicateRole(s.role!) } }
-        let images = try assigned.map { try TextureImage.load($0.url) }
-        let largest = images.map { max($0.width, $0.height) }.max() ?? 0
+        let assigned = sources.filter { !$0.claims.isEmpty }
+        if let problem = ChannelSource.problem(in: assigned) { throw problem }
+        // Extents from the file headers, so only one full-resolution image is resident at a time.
+        var extents: [(Int, Int)] = []
+        for s in assigned {
+            if let e = TextureImage.extent(of: s.url) { extents.append(e) }
+            else { let i = try TextureImage.load(s.url); extents.append((i.width, i.height)) }
+        }
+        let largest = extents.map { max($0.0, $0.1) }.max() ?? 0
         guard largest >= 16 else { throw MaterialImportError.tooSmall(largest) }
-        let size = trainingSize(for: images.map { ($0.width, $0.height) }, limit: sizeLimit)
+        let size = trainingSize(for: extents, limit: sizeLimit)
         var maps: [ChannelRole: TextureImage] = [:]
         var flips: [ChannelRole: Bool] = [:]
-        for (s, image) in zip(assigned, images) { maps[s.role!] = image.resampled(to: size); flips[s.role!] = s.flipGreen }
+        for s in assigned {
+            let image = try TextureImage.load(s.url).resampled(to: size)
+            if let role = s.role { maps[role] = image; flips[role] = s.flipGreen }
+            for (k, c) in (s.components ?? []).enumerated() {
+                guard let role = c.role else { continue }
+                maps[role] = image.component(k, inverted: c.invert)
+            }
+        }
         return makeTarget(name: name, size: size, maps: maps, flipGreen: flips)
     }
 

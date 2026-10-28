@@ -3,7 +3,7 @@ import Foundation
 /// The drop-in decoders shipped with the kit: a Metal shader and a single-file C header that read
 /// `.ntex` payloads, plus the format specification.
 public enum ReferenceDecoder {
-    public static let files = ["ntex_decode.metal", "ntex_decoder.h", "NTEX_FORMAT.md"]
+    public static let files = ["ntex_decode.metal", "ntex_decode_simd.metal", "ntex_decoder.h", "NTEX_FORMAT.md"]
 
     public static func url(for file: String) -> URL? {
         Bundle.module.url(forResource: (file as NSString).deletingPathExtension, withExtension: (file as NSString).pathExtension,

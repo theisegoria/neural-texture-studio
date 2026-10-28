@@ -40,9 +40,106 @@ public struct TextureImage: Sendable {
         return try decode(image, url: url)
     }
 
+    /// The pixel extent from the file header, without decoding.
+    public static func extent(of url: URL) -> (Int, Int)? {
+        guard let props = properties(url),
+              let w = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+              let h = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue, w > 0, h > 0 else { return nil }
+        return (w, h)
+    }
+
+    /// True when the file stores an alpha channel (from the header, without decoding).
+    public static func hasAlphaChannel(_ url: URL) -> Bool {
+        (properties(url)?[kCGImagePropertyHasAlpha] as? NSNumber)?.boolValue ?? false
+    }
+
+    /// True when the file's alpha channel is not constant (decodes the image).
+    public static func hasVaryingAlpha(_ url: URL) -> Bool {
+        guard hasAlphaChannel(url), let image = try? load(url) else { return false }
+        var lo: Float = 1, hi: Float = 0
+        for i in stride(from: 3, to: image.rgba.count, by: 4) { lo = min(lo, image.rgba[i]); hi = max(hi, image.rgba[i]) }
+        return hi - lo > 0.5 / 255
+    }
+
+    private static func properties(_ url: URL) -> [CFString: Any]? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        return CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+    }
+
+    /// One component (0 = R ... 3 = A) as a grey map (replicated to RGB, alpha 1), optionally 1 - v.
+    public func component(_ index: Int, inverted: Bool = false) -> TextureImage {
+        precondition((0..<4).contains(index))
+        var out = [Float](repeating: 1, count: rgba.count)
+        for i in stride(from: 0, to: rgba.count, by: 4) {
+            let v = inverted ? 1 - rgba[i + index] : rgba[i + index]
+            out[i] = v; out[i + 1] = v; out[i + 2] = v
+        }
+        return TextureImage(width: width, height: height, rgba: out, sourceBitDepth: sourceBitDepth)
+    }
+
+    /// Reads 8/16-bit integer RGB(A) pixels directly: values are exactly code / (2^bits - 1), and
+    /// straight alpha stays straight, so colour under zero alpha survives (drawing through a
+    /// premultiplied context would erase it). Nil when the layout is not handled.
+    static func decodeIntegerRGB(_ image: CGImage) -> [Float]? {
+        let bpc = image.bitsPerComponent
+        let comps: Int, alphaFirst: Bool, hasAlpha: Bool
+        switch image.alphaInfo {
+        case .last: (comps, alphaFirst, hasAlpha) = (4, false, true)
+        case .first: (comps, alphaFirst, hasAlpha) = (4, true, true)
+        case .noneSkipLast: (comps, alphaFirst, hasAlpha) = (4, false, false)
+        case .noneSkipFirst: (comps, alphaFirst, hasAlpha) = (4, true, false)
+        case .none: (comps, alphaFirst, hasAlpha) = (3, false, false)
+        default: return nil
+        }
+        guard bpc == 8 || bpc == 16, image.bitsPerPixel == comps * bpc, image.decode == nil,
+              !image.bitmapInfo.contains(.floatComponents), image.colorSpace?.model == .rgb,
+              let data = image.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else { return nil }
+        let order = image.byteOrderInfo
+        // Memory slot of R, G, B, A within a pixel (A unused without alpha).
+        var slot = alphaFirst ? [1, 2, 3, 0] : [0, 1, 2, 3]
+        var little = false
+        if comps == 3, order != .orderDefault { return nil }
+        if bpc == 8 {
+            switch order {
+            case .orderDefault, .order32Big: break
+            case .order32Little: slot = slot.map { 3 - $0 }
+            default: return nil
+            }
+        } else {
+            switch order {
+            case .orderDefault, .order16Big: break
+            case .order16Little: little = true
+            default: return nil
+            }
+        }
+        let w = image.width, h = image.height, row = image.bytesPerRow
+        guard CFDataGetLength(data) >= row * (h - 1) + w * comps * bpc / 8 else { return nil }
+        var rgba = [Float](repeating: 1, count: w * h * 4)
+        let channels = hasAlpha ? 4 : 3
+        for y in 0..<h {
+            let line = bytes + y * row
+            for x in 0..<w {
+                for c in 0..<channels {
+                    let v: Float
+                    if bpc == 8 { v = Float(line[x * comps + slot[c]]) / 255 }
+                    else {
+                        let p = line + (x * comps + slot[c]) * 2
+                        let word = little ? UInt16(p[0]) | UInt16(p[1]) << 8 : UInt16(p[0]) << 8 | UInt16(p[1])
+                        v = Float(word) / 65535
+                    }
+                    rgba[(y * w + x) * 4 + c] = v
+                }
+            }
+        }
+        return rgba
+    }
+
     static func decode(_ image: CGImage, url: URL) throws -> TextureImage {
         let w = image.width, h = image.height
         let depth = image.bitsPerComponent
+        if let straight = decodeIntegerRGB(image) {
+            return TextureImage(width: w, height: h, rgba: straight, sourceBitDepth: depth)
+        }
         if let gray = image.colorSpace, gray.model == .monochrome {
             // Grey maps: draw into a grey float context in the image's own space (no conversion).
             var plane = [Float](repeating: 0, count: w * h)
@@ -73,7 +170,9 @@ public struct TextureImage: Sendable {
             return true
         }
         guard drawn else { throw LoadError.undecodable(url) }
-        // Un-premultiply (texture alpha is data, not coverage) and clamp.
+        // Un-premultiply (texture alpha is data, not coverage) and clamp. Float contexts premultiply
+        // without rounding, so this is exact to float precision except where alpha is 0, whose colour
+        // is lost; 8/16-bit integer RGB(A) images take `decodeIntegerRGB` above and keep it.
         for i in stride(from: 0, to: rgba.count, by: 4) {
             let a = rgba[i + 3]
             if a > 0, a < 1 { for c in 0..<3 { rgba[i + c] /= a } }

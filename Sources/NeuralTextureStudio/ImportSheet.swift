@@ -16,16 +16,24 @@ struct ImportSheet: View {
             Text("Import Material").font(.title2.weight(.semibold))
             TextField("Name", text: $name)
             Form {
-                Section("Channels guessed from file names") {
-                    ForEach($pending.sources) { $source in
-                        Picker(selection: $source.role) {
-                            Text("Unused").tag(ChannelRole?.none)
-                            Divider()
-                            ForEach(ChannelRole.allCases) { Label($0.title, systemImage: $0.symbol).tag(ChannelRole?.some($0)) }
-                        } label: {
-                            Text(source.url.lastPathComponent).lineLimit(1).truncationMode(.middle)
-                        }
+                Section {
+                    ForEach(pending.sources) { source in
+                        SourceRolesEditor(
+                            source: source,
+                            assign: { role, component in ChannelSource.assign(role, to: source.url, component: component, in: &pending.sources) },
+                            setInvert: { invert, component in ChannelSource.setInvert(invert, source: source.url, component: component, in: &pending.sources) },
+                            setFlipGreen: { flip in
+                                if let i = pending.sources.firstIndex(where: { $0.url == source.url }) { pending.sources[i].flipGreen = flip }
+                            },
+                            setPerComponent: { on in
+                                guard let i = pending.sources.firstIndex(where: { $0.url == source.url }) else { return }
+                                pending.sources[i].components = on ? (pending.sources[i].components ?? Array(repeating: .unused, count: 4)) : nil
+                            })
                     }
+                } header: {
+                    Text("Channels guessed from file names")
+                } footer: {
+                    Text("Packed maps (ORM, ARM, RMA, MRA, Metallic Smoothness, Mask Map) get one role per channel; smoothness is inverted to roughness. A base colour's alpha becomes opacity when there is no opacity map.")
                 }
             }
             .formStyle(.grouped)
@@ -49,10 +57,7 @@ struct ImportSheet: View {
     }
 
     private var problem: String? {
-        let roles = pending.sources.compactMap(\.role)
-        if roles.isEmpty { return "Assign a role to at least one map." }
-        if Set(roles).count != roles.count { return "Each role can be used once." }
-        return nil
+        ChannelSource.problem(in: pending.sources)?.errorDescription
     }
 }
 

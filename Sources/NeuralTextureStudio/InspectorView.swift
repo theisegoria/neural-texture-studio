@@ -19,43 +19,6 @@ struct InspectorView: View {
     }
 }
 
-struct ChannelsSection: View {
-    @Environment(StudioModel.self) private var studio
-    let document: MaterialDocument
-
-    var body: some View {
-        Section {
-            if document.sources.isEmpty {
-                Text("Opened from a model file; put the material's maps in a folder next to it, with the same name, to compare.")
-                    .font(.callout).foregroundStyle(.secondary)
-            }
-            ForEach(document.sources) { source in
-                VStack(alignment: .leading, spacing: 4) {
-                    Picker(selection: Binding(get: { source.role }, set: { studio.reassign(document, source: source.url, to: $0) })) {
-                        Text("Unused").tag(ChannelRole?.none)
-                        Divider()
-                        ForEach(ChannelRole.allCases) { role in Label(role.title, systemImage: role.symbol).tag(ChannelRole?.some(role)) }
-                    } label: {
-                        Text(source.url.lastPathComponent).lineLimit(1).truncationMode(.middle).help(source.url.path)
-                    }
-                    .disabled(studio.trainingID == document.id)
-                    if source.role == .normal || source.role == .bentNormal {
-                        Toggle("DirectX normal (flip green)", isOn: Binding(get: { source.flipGreen }, set: { studio.setFlipGreen(document, source: source.url, $0) }))
-                            .font(.caption)
-                            .disabled(studio.trainingID == document.id)
-                    }
-                }
-            }
-        } header: {
-            Text("Channels")
-        } footer: {
-            if document.size > 0 {
-                Text("Roles were guessed from file names. Maps are trained at \(document.size) × \(document.size); others are resampled to it.")
-            }
-        }
-    }
-}
-
 struct TrainingSection: View {
     @Environment(StudioModel.self) private var studio
     let document: MaterialDocument
