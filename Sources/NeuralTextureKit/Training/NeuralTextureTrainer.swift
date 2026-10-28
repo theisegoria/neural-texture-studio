@@ -1,0 +1,381 @@
+import Foundation
+
+public struct TrainingProgress: Sendable {
+    public var step: Int
+    public var steps: Int
+    /// Mean weighted squared error per texel over this step's batch.
+    public var loss: Double
+    public var elapsed: TimeInterval
+    public var samplesPerSecond: Double
+    public var quantizationAware: Bool
+    public var fraction: Double { Double(step) / Double(max(steps, 1)) }
+}
+
+public enum TrainingControl: Sendable { case proceed, stop }
+
+public enum TrainingError: LocalizedError {
+    case invalidTarget(String), cancelled
+    public var errorDescription: String? {
+        switch self {
+        case .invalidTarget(let why): "Cannot train this material: \(why)."
+        case .cancelled: "Training was stopped."
+        }
+    }
+}
+
+/// Trains a `NeuralTextureModel` for one material.
+///
+/// Every step draws a batch of texels (mip by a texel-count-balanced distribution, position uniform),
+/// gathers their bilinear latent features on the CPU, runs the shared network forward and backward
+/// on the chosen backend, scatters the feature gradient back to the touched latent cells, and applies
+/// Adam with a cosine-decayed rate (lazily, to touched cells only, for the latents). The final 30% of
+/// steps see U8-quantized latents and half-precision weights with straight-through gradients, so the
+/// exported model decodes like the trained one. With the CPU backend the result is bit-exact for a
+/// fixed seed regardless of core count.
+public final class NeuralTextureTrainer {
+    public let settings: TrainingSettings
+    public let target: MaterialTarget
+    public let backendKind: TrainingBackend
+    public private(set) var step = 0
+
+    private let shape: NetworkShape
+    private let mips: [MaterialTarget]
+    /// Latent grid table: per (mip, kind) the first cell and the extent.
+    private let gridCells: [(first: Int, cells: Int)]
+    private let cellCount: Int
+    private var parameters: [Float]
+    private var parameterM: [Float], parameterV: [Float]
+    private let outputWeights: [Float]
+    private let backend: MLPBackend
+    // Hot-loop state lives in raw allocations (see gatherBatch).
+    private let latentStorage, latentM, latentV, latentGradient: UnsafeMutablePointer<Float>
+    private let rangeLo, rangeScale: UnsafeMutablePointer<Float>
+    private let targetStorage: UnsafeMutablePointer<Float>
+    private let targetOffsets, gridFirst, gridExtent: UnsafeMutablePointer<Int>
+    private let mipCDFStorage: UnsafeMutablePointer<Float>
+    /// Per-sample corner cells (`batch * 8`, A corners then B) and their bilinear weights.
+    private let cornerCells: UnsafeMutablePointer<Int32>, cornerWeights: UnsafeMutablePointer<Float>
+    private let bucketRecords: UnsafeMutablePointer<Int32>
+    private let cellStamp: UnsafeMutablePointer<Int32>
+    private let latentCount: Int
+    private static let chunks = 16
+    private static let partitions = 16
+
+    public var totalSteps: Int { settings.steps }
+    public var backendName: String {
+        if let g = backend as? GraphMLP { return "GPU · \(g.deviceName)" }
+        return "CPU · Accelerate"
+    }
+
+    public init(target: MaterialTarget, settings: TrainingSettings) throws {
+        guard target.size >= NeuralTextureModel.minimumSize, target.size.nonzeroBitCount == 1, target.size <= MaterialImporter.maximumSize else {
+            throw TrainingError.invalidTarget("the extent must be a power of two from 16 to 8192")
+        }
+        guard target.outputs > 0 else { throw TrainingError.invalidTarget("it has no channels") }
+        guard target.texels.allSatisfy(\.isFinite) else { throw TrainingError.invalidTarget("it contains non-finite values") }
+        guard settings.steps > 0, settings.batch > 0 else { throw TrainingError.invalidTarget("steps and batch must be positive") }
+        self.settings = settings
+        self.target = target
+        mips = target.mipChain()
+        shape = NetworkShape(features: NeuralTextureModel.featureCount, hidden: settings.hiddenWidth, outputs: target.outputs)
+
+        // Mip draw distribution: texels^balance, at least 2% each.
+        var p = mips.map { pow(Double($0.size * $0.size), Double(settings.mipBalance)) }
+        let sum = p.reduce(0, +)
+        p = p.map { max($0 / sum, 0.02) }
+        let total = p.reduce(0, +)
+        var acc = 0.0
+        var cdf = p.map { acc += $0 / total; return Float(acc) }
+        cdf[cdf.count - 1] = 1
+        mipCDFStorage = Self.allocate(cdf)
+
+        var cursor = 0
+        var table: [(Int, Int)] = []
+        let (aDiv, bDiv) = settings.density.divisors
+        for m in 0..<mips.count {
+            for divisor in [aDiv, bDiv] {
+                let cells = NeuralTextureModel.cells(size: target.size, mip: m, divisor: divisor)
+                table.append((cursor, cells)); cursor += cells * cells
+            }
+        }
+        gridCells = table
+        gridFirst = Self.allocate(table.map(\.0)); gridExtent = Self.allocate(table.map(\.1))
+        cellCount = cursor
+        latentCount = cursor * NeuralTextureModel.latentChannels
+        var rng = SplitMix64(seed: settings.seed ^ 0x6E74_6578_7472_6169)
+        latentStorage = Self.allocate((0..<latentCount).map { _ in 0.1 * rng.normal() })
+        latentM = Self.allocate(repeating: 0, latentCount); latentV = Self.allocate(repeating: 0, latentCount)
+        latentGradient = Self.allocate(repeating: 0, latentCount)
+        var params = [Float](repeating: 0, count: shape.parameterCount)
+        for (l, dims) in shape.layers.enumerated() {
+            let bound = 1 / Float(dims.inputs).squareRoot()
+            for i in shape.weightOffset(l)..<shape.biasOffset(l) { params[i] = (2 * rng.uniform() - 1) * bound }
+        }
+        parameters = params
+        parameterM = [Float](repeating: 0, count: params.count); parameterV = parameterM
+        rangeLo = Self.allocate(repeating: 0, table.count * 8); rangeScale = Self.allocate(repeating: 1, table.count * 8)
+        outputWeights = target.layout.entries.flatMap { e in Array(repeating: settings.weight(for: e.role), count: e.components) }
+        var offsets: [Int] = [], flat: [Float] = []
+        for level in mips { offsets.append(flat.count); flat += level.texels }
+        targetStorage = Self.allocate(flat); targetOffsets = Self.allocate(offsets)
+        cornerCells = Self.allocate(repeating: 0, settings.batch * 8)
+        cornerWeights = Self.allocate(repeating: 0, settings.batch * 8)
+        bucketRecords = Self.allocate(repeating: 0, settings.batch * 8)
+        cellStamp = Self.allocate(repeating: -1, cursor)
+
+        backendKind = settings.backend.resolved
+        if backendKind == .gpu {
+            backend = try GraphMLP(shape: shape, batch: settings.batch)
+        } else {
+            backend = AccelerateMLP(shape: shape, batch: settings.batch)
+        }
+    }
+
+    deinit {
+        for p in [latentStorage, latentM, latentV, latentGradient, rangeLo, rangeScale, targetStorage, mipCDFStorage, cornerWeights] { p.deallocate() }
+        for p in [targetOffsets, gridFirst, gridExtent] { p.deallocate() }
+        for p in [cornerCells, bucketRecords, cellStamp] { p.deallocate() }
+    }
+
+    private static func allocate<T>(_ values: [T]) -> UnsafeMutablePointer<T> {
+        let p = UnsafeMutablePointer<T>.allocate(capacity: max(values.count, 1))
+        values.withUnsafeBufferPointer { p.initialize(from: $0.baseAddress!, count: values.count) }
+        return p
+    }
+    private static func allocate<T>(repeating value: T, _ count: Int) -> UnsafeMutablePointer<T> {
+        let p = UnsafeMutablePointer<T>.allocate(capacity: max(count, 1))
+        p.initialize(repeating: value, count: max(count, 1))
+        return p
+    }
+
+    /// Runs the remaining steps. `progress` is called about every `reportEvery` steps and at the end;
+    /// return `.stop` to finish early (the model trained so far is still returned).
+    public func train(reportEvery: Int = 50, progress: (TrainingProgress) -> TrainingControl = { _ in .proceed }) throws -> NeuralTextureModel {
+        let start = Date()
+        let firstStep = step
+        while step < settings.steps {
+            let loss = try runStep()
+            step += 1
+            if step % reportEvery == 0 || step == settings.steps {
+                let elapsed = Date().timeIntervalSince(start)
+                let report = TrainingProgress(step: step, steps: settings.steps, loss: loss, elapsed: elapsed,
+                                              samplesPerSecond: Double((step - firstStep) * settings.batch) / max(elapsed, 1e-6),
+                                              quantizationAware: isQuantizationAware)
+                if progress(report) == .stop { break }
+            }
+        }
+        return makeModel()
+    }
+
+    private var quantizeStep: Int { Int(Double(settings.steps) * Double(settings.quantizeFrom)) }
+    private var isQuantizationAware: Bool { step >= quantizeStep }
+
+    /// One optimisation step; returns the mean weighted squared error of the batch.
+    func runStep() throws -> Double {
+        let quantized = isQuantizationAware
+        if quantized && (step == quantizeStep || (step - quantizeStep) % 64 == 0) { updateRanges() }
+        gatherBatch(quantized: quantized)
+        var effective = parameters
+        if quantized {
+            for l in 0..<3 { for i in shape.weightOffset(l)..<shape.biasOffset(l) { effective[i] = Float(Float16(parameters[i])) } }
+        }
+        var gradient = [Float](repeating: 0, count: shape.parameterCount)
+        let loss = try backend.run(parameters: effective, outputWeights: outputWeights, parameterGradient: &gradient)
+
+        let progress = Float(step) / Float(settings.steps)
+        let cosine = 0.5 * (1 + cos(Float.pi * progress))
+        let t = Float(step + 1)
+        let corr1 = 1 - pow(Adam.beta1, t), corr2 = 1 - pow(Adam.beta2, t)
+        let netRate = settings.networkRate * cosine
+        for i in 0..<parameters.count {
+            Adam.update(&parameters[i], gradient[i], &parameterM[i], &parameterV[i], rate: netRate, corr1: corr1, corr2: corr2)
+        }
+        scatterAndUpdateLatents(rate: settings.latentRate * cosine, corr1: corr1, corr2: corr2)
+        return loss / Double(settings.batch)
+    }
+
+    // MARK: Batch assembly
+
+    private func gatherBatch(quantized: Bool) {
+        let B = settings.batch, F = shape.features, O = shape.outputs
+        let features = UncheckedSendable(backend.features), targets = UncheckedSendable(backend.targets)
+        let seed = settings.seed, step = UInt64(self.step), size = target.size, mipCount = mips.count
+        // Raw pointers only inside the parallel loop: touching Swift arrays there retains and releases
+        // their storage per access, and the atomic refcount traffic serializes the threads.
+        let texels = UncheckedSendable(targetStorage), texelOffsets = UncheckedSendable(targetOffsets)
+        let first = UncheckedSendable(gridFirst), extents = UncheckedSendable(gridExtent)
+        let cdf = UncheckedSendable(mipCDFStorage)
+        let lo = UncheckedSendable(rangeLo), scale = UncheckedSendable(rangeScale)
+        let lat = UncheckedSendable(latentStorage)
+        let cellOut = UncheckedSendable(cornerCells), weightOut = UncheckedSendable(cornerWeights)
+        DispatchQueue.concurrentPerform(iterations: Self.chunks) { chunk in
+            var rng = SplitMix64(seed: seed &* 0x9E37_79B9_7F4A_7C15 &+ (step << 20) &+ UInt64(chunk))
+            let begin = B * chunk / Self.chunks, end = B * (chunk + 1) / Self.chunks
+            for s in begin..<end {
+                let r = rng.uniform()
+                var mip = 0
+                while mip + 1 < mipCount && r >= cdf.value[mip] { mip += 1 }
+                let extent = size >> mip
+                let x = rng.below(extent), y = rng.below(extent)
+                let u = (Float(x) + 0.5) / Float(extent), v = (Float(y) + 0.5) / Float(extent)
+                let row = features.value + s * F
+                var fx: Float = 0, fy: Float = 0
+                for kind in 0..<2 {
+                    let g = mip * 2 + kind, cells = extents.value[g]
+                    let fp = Footprint(cells: cells, gx: u * Float(cells) - 0.5, gy: v * Float(cells) - 0.5)
+                    if kind == 0 { fx = fp.fx; fy = fp.fy }
+                    var acc = SIMD8<Float>()
+                    for j in 0..<4 {
+                        let cell = first.value[g] + fp.cell(j), w = fp.weight(j)
+                        cellOut.value[s * 8 + kind * 4 + j] = Int32(cell)
+                        weightOut.value[s * 8 + kind * 4 + j] = w
+                        let base = lat.value + cell * 8
+                        var value = SIMD8<Float>(base[0], base[1], base[2], base[3], base[4], base[5], base[6], base[7])
+                        if quantized {
+                            let l = SIMD8<Float>(UnsafeBufferPointer(start: lo.value + g * 8, count: 8))
+                            let sc = SIMD8<Float>(UnsafeBufferPointer(start: scale.value + g * 8, count: 8))
+                            let code = ((value - l) / sc * 255).rounded(.toNearestOrAwayFromZero).clamped(lowerBound: SIMD8(repeating: 0), upperBound: SIMD8(repeating: 255))
+                            value = code * (1 / 255) * sc + l
+                        }
+                        acc += w * value
+                    }
+                    for c in 0..<8 { row[kind * 8 + c] = acc[c] }
+                }
+                NeuralTextureModel.writeEncoding(mip: mip, fx: fx, fy: fy, into: row)
+                let src = texels.value + texelOffsets.value[mip] + (y * extent + x) * O, t = targets.value + s * O
+                t.update(from: src, count: O)
+            }
+        }
+    }
+
+    /// Scatters the feature gradient into the touched cells and updates them with Adam. Cells are split
+    /// into fixed partitions; each partition replays the batch's records in order, so the result does
+    /// not depend on scheduling.
+    private func scatterAndUpdateLatents(rate: Float, corr1: Float, corr2: Float) {
+        let B = settings.batch, F = shape.features
+        let totalCells = cellCount
+        let P = Self.partitions
+        // Bucket record indices by partition (stable order), as counts then a prefix sum.
+        var counts = [Int](repeating: 0, count: P + 1)
+        for r in 0..<B * 8 { counts[Int(cornerCells[r]) * P / totalCells + 1] += 1 }
+        for p in 0..<P { counts[p + 1] += counts[p] }
+        var cursor = counts
+        for r in 0..<B * 8 {
+            let p = Int(cornerCells[r]) * P / totalCells
+            bucketRecords[cursor[p]] = Int32(r); cursor[p] += 1
+        }
+        let stamp = Int32(truncatingIfNeeded: step)
+        let dx = UncheckedSendable(backend.featureGradient)
+        let L = UncheckedSendable(latentStorage), M = UncheckedSendable(latentM), V = UncheckedSendable(latentV)
+        let G = UncheckedSendable(latentGradient), S = UncheckedSendable(cellStamp)
+        let cells = UncheckedSendable(cornerCells), weights = UncheckedSendable(cornerWeights)
+        let records = UncheckedSendable(bucketRecords), bounds = UncheckedSendable(counts)
+        DispatchQueue.concurrentPerform(iterations: P) { p in
+            var touched: [Int] = []
+            touched.reserveCapacity(bounds.value[p + 1] - bounds.value[p])
+            for k in bounds.value[p]..<bounds.value[p + 1] {
+                let record = Int(records.value[k]), cell = Int(cells.value[record]), w = weights.value[record]
+                let sample = record >> 3, kind = (record & 7) >> 2
+                let g = dx.value + sample * F + kind * 8, dst = G.value + cell * 8
+                if S.value[cell] != stamp { S.value[cell] = stamp; touched.append(cell) }
+                for c in 0..<8 { dst[c] += w * g[c] }
+            }
+            let one = SIMD8<Float>(repeating: 1)
+            for cell in touched {
+                let i = cell * 8
+                let g = SIMD8<Float>(UnsafeBufferPointer(start: G.value + i, count: 8))
+                var m = SIMD8<Float>(UnsafeBufferPointer(start: M.value + i, count: 8))
+                var v = SIMD8<Float>(UnsafeBufferPointer(start: V.value + i, count: 8))
+                var x = SIMD8<Float>(UnsafeBufferPointer(start: L.value + i, count: 8))
+                m = Adam.beta1 * m + (1 - Adam.beta1) * g
+                v = Adam.beta2 * v + (1 - Adam.beta2) * g * g
+                x -= rate * (m / corr1) / ((v / corr2).squareRoot() + Adam.epsilon * one)
+                for c in 0..<8 { M.value[i + c] = m[c]; V.value[i + c] = v[c]; L.value[i + c] = x[c]; G.value[i + c] = 0 }
+            }
+        }
+    }
+
+    /// Per-grid, per-channel latent ranges used for quantization.
+    private func updateRanges() {
+        let first = UncheckedSendable(gridFirst), extents = UncheckedSendable(gridExtent)
+        let L = UncheckedSendable(latentStorage), lo = UncheckedSendable(rangeLo), scale = UncheckedSendable(rangeScale)
+        DispatchQueue.concurrentPerform(iterations: gridCells.count) { g in
+            var low = SIMD8<Float>(repeating: .greatestFiniteMagnitude), high = SIMD8<Float>(repeating: -.greatestFiniteMagnitude)
+            let begin = first.value[g], cells = extents.value[g]
+            for cell in begin..<begin + cells * cells {
+                let v = SIMD8<Float>(UnsafeBufferPointer(start: L.value + cell * 8, count: 8))
+                low = pointwiseMin(low, v); high = pointwiseMax(high, v)
+            }
+            for c in 0..<8 { lo.value[g * 8 + c] = low[c]; scale.value[g * 8 + c] = max(high[c] - low[c], 1e-8) }
+        }
+    }
+
+    // MARK: Export
+
+    /// The model as trained so far, quantized for export (U8 latents, half weights).
+    public func makeModel() -> NeuralTextureModel {
+        updateRanges()
+        var grids: [[NeuralTextureModel.LatentGrid]] = []
+        for m in 0..<mips.count {
+            var pair: [NeuralTextureModel.LatentGrid] = []
+            for kind in 0..<2 {
+                let gi = m * 2 + kind, g = gridCells[gi]
+                let lo = Array(UnsafeBufferPointer(start: rangeLo + gi * 8, count: 8))
+                let scale = Array(UnsafeBufferPointer(start: rangeScale + gi * 8, count: 8))
+                var codes = [UInt8](repeating: 0, count: g.cells * g.cells * 8)
+                for i in 0..<codes.count {
+                    let c = i % 8
+                    codes[i] = Quantizer.code(latentStorage[g.first * 8 + i], lo: lo[c], scale: scale[c])
+                }
+                pair.append(.init(cells: g.cells, scale: scale, offset: lo, codes: codes))
+            }
+            grids.append(pair)
+        }
+        let layers = shape.layers.enumerated().map { l, dims in
+            NeuralTextureModel.Layer(inputs: dims.inputs, outputs: dims.outputs,
+                                     weights: parameters[shape.weightOffset(l)..<shape.biasOffset(l)].map { Float16($0) },
+                                     biases: Array(parameters[shape.biasOffset(l)..<shape.biasOffset(l) + dims.outputs]))
+        }
+        let (a, b) = settings.density.divisors
+        return NeuralTextureModel(name: target.name, size: target.size, layout: target.layout, aDivisor: a, bDivisor: b,
+                                  hiddenWidth: settings.hiddenWidth, grids: grids, layers: layers)
+    }
+}
+
+enum Quantizer {
+    @inline(__always) static func code(_ v: Float, lo: Float, scale: Float) -> UInt8 {
+        UInt8(min(max(((v - lo) / scale * 255).rounded(), 0), 255))
+    }
+    @inline(__always) static func roundTrip(_ v: Float, lo: Float, scale: Float) -> Float {
+        Float(code(v, lo: lo, scale: scale)) * (1 / 255) * scale + lo
+    }
+}
+
+enum Adam {
+    static let beta1: Float = 0.9, beta2: Float = 0.999, epsilon: Float = 1e-8
+    @inline(__always)
+    static func update(_ p: inout Float, _ g: Float, _ m: inout Float, _ v: inout Float, rate: Float, corr1: Float, corr2: Float) {
+        m = beta1 * m + (1 - beta1) * g
+        v = beta2 * v + (1 - beta2) * g * g
+        p -= rate * (m / corr1) / ((v / corr2).squareRoot() + epsilon)
+    }
+}
+
+/// SplitMix64: small, fast and fully deterministic.
+struct SplitMix64 {
+    var state: UInt64
+    init(seed: UInt64) { state = seed }
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+    mutating func uniform() -> Float { Float(next() >> 40) * (1 / 16_777_216) }
+    mutating func below(_ n: Int) -> Int { Int(((next() >> 32) &* UInt64(n)) >> 32) }
+    mutating func normal() -> Float {
+        let u1 = max(uniform(), 1e-7), u2 = uniform()
+        return (-2 * log(u1)).squareRoot() * cos(2 * .pi * u2)
+    }
+}

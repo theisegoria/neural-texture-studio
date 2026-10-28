@@ -1,0 +1,88 @@
+import Foundation
+import Metal
+
+public enum TrainingBackend: String, CaseIterable, Codable, Sendable, Identifiable {
+    /// The GPU when Metal is available, otherwise the CPU.
+    case automatic
+    /// MPSGraph on the GPU runs the network; the CPU gathers and updates latents.
+    case gpu
+    /// Accelerate on the CPU (deterministic for a fixed seed).
+    case cpu
+
+    public var id: String { rawValue }
+    public var title: String {
+        switch self {
+        case .automatic: "Automatic"
+        case .gpu: "GPU (MPSGraph)"
+        case .cpu: "CPU (Accelerate)"
+        }
+    }
+    public var resolved: TrainingBackend {
+        guard self == .automatic else { return self }
+        return MTLCreateSystemDefaultDevice() == nil ? .cpu : .gpu
+    }
+}
+
+public struct TrainingSettings: Codable, Sendable, Hashable {
+    public var density: LatentDensity = .quality
+    /// Width of the two hidden layers (32 is the compact real-time decoder; 64 trades decode cost for quality).
+    public var hiddenWidth: Int = 32
+    public var steps: Int = 6000
+    /// Texel samples per step.
+    public var batch: Int = 16384
+    public var seed: UInt64 = 1
+    public var latentRate: Float = 0.02
+    public var networkRate: Float = 0.003
+    /// Fraction of the run after which latents and weights train quantization-aware (U8 latents,
+    /// half weights, straight-through gradients).
+    public var quantizeFrom: Float = 0.7
+    /// Mip draw probability is proportional to texels^balance (at least 2% per mip).
+    public var mipBalance: Float = 0.5
+    /// Loss weight per role (default 1).
+    public var roleWeights: [ChannelRole: Float] = [:]
+    public var backend: TrainingBackend = .automatic
+
+    public init() {}
+
+    public init(density: LatentDensity, quality: TrainingLength = .standard, size: Int, backend: TrainingBackend = .automatic) {
+        self.density = density
+        self.backend = backend
+        batch = backend.resolved == .gpu ? 32768 : 8192
+        steps = quality.steps(size: size, batch: batch)
+    }
+
+    public func weight(for role: ChannelRole) -> Float { roleWeights[role] ?? 1 }
+}
+
+/// How long to train, as samples per mip-0 texel.
+public enum TrainingLength: String, CaseIterable, Codable, Sendable, Identifiable {
+    case preview, standard, thorough
+    public var id: String { rawValue }
+    public var title: String {
+        switch self {
+        case .preview: "Preview"
+        case .standard: "Standard"
+        case .thorough: "Thorough"
+        }
+    }
+    var samplesPerTexel: Double {
+        switch self {
+        case .preview: 24
+        case .standard: 120
+        case .thorough: 400
+        }
+    }
+    public func steps(size: Int, batch: Int) -> Int {
+        // Small materials need relatively more passes for the shared network to converge.
+        let texels = Double(size * size) * 1.35
+        let samples = max(texels * samplesPerTexel, Double(batch) * minimumSteps)
+        return Int((samples / Double(batch)).rounded(.up))
+    }
+    private var minimumSteps: Double {
+        switch self {
+        case .preview: 600
+        case .standard: 3000
+        case .thorough: 8000
+        }
+    }
+}

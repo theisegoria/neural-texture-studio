@@ -1,0 +1,9 @@
+.build/
+.swiftpm/
+*.xcodeproj/xcuserdata/
+DerivedData/
+/build/
+*.ntex
+.DS_Store
+.codebase-memory/
+!Sources/NeuralTextureStudio/Resources/*.ntex

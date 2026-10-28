@@ -1,0 +1,139 @@
+# XcodeGen spec for Neural Texture Studio.xcodeproj (checked in; regenerate with `xcodegen generate`
+# after adding files or targets). The app and the CLI use NeuralTextureKit from this package.
+# Debug and Release sign to run locally, so the project builds without a team; Scripts/release.sh
+# signs release builds with a Developer ID.
+name: Neural Texture Studio
+options:
+  bundleIdPrefix: io.github.theisegoria
+  deploymentTarget:
+    macOS: '27.0'
+  xcodeVersion: '27.1'
+  createIntermediateGroups: true
+  postGenCommand: python3 Scripts/configure-icon-project.py
+packages:
+  NeuralTextureStudio:
+    path: .
+settings:
+  base:
+    SWIFT_VERSION: '6.0'
+    MACOSX_DEPLOYMENT_TARGET: '27.0'
+    ARCHS: arm64
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: '-'
+    DEVELOPMENT_TEAM: ''
+    DEAD_CODE_STRIPPING: YES
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+  configs:
+    Debug:
+      ENABLE_HARDENED_RUNTIME: NO
+    Release:
+      ENABLE_HARDENED_RUNTIME: YES
+      SWIFT_COMPILATION_MODE: wholemodule
+targets:
+  NeuralTextureStudioApp:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources/NeuralTextureStudio
+        excludes: [Resources]
+      - path: Sources/NeuralTextureStudio/Resources/WornPanels
+        type: folder
+        buildPhase: resources
+      - path: Sources/NeuralTextureStudio/Resources/WornPanels.ntex
+        buildPhase: resources
+      - path: Resources/NeuralTextureStudio.icon
+        type: file
+        buildPhase: resources
+    dependencies:
+      - package: NeuralTextureStudio
+        product: NeuralTextureKit
+    settings:
+      base:
+        PRODUCT_NAME: Neural Texture Studio
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.theisegoria.neuraltexturestudio
+        ASSETCATALOG_COMPILER_APPICON_NAME: NeuralTextureStudio
+        GENERATE_INFOPLIST_FILE: NO
+        MARKETING_VERSION: 1.0.0
+        CURRENT_PROJECT_VERSION: 1
+    info:
+      path: Support/Info.plist
+      properties:
+        CFBundleDisplayName: Neural Texture Studio
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.developer-tools
+        NSHumanReadableCopyright: Copyright © 2026 Benjamin Haire. MIT licence.
+        NSHighResolutionCapable: true
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Neural Texture
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Owner
+            LSItemContentTypes: [io.github.theisegoria.neuraltexture]
+          - CFBundleTypeName: Material Folder
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.folder]
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: io.github.theisegoria.neuraltexture
+            UTTypeDescription: Neural Texture
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [ntex]
+  NeuralTextureCLI:
+    type: tool
+    platform: macOS
+    sources: [Sources/neural-texture]
+    dependencies:
+      - package: NeuralTextureStudio
+        product: NeuralTextureKit
+    settings:
+      base:
+        PRODUCT_NAME: neural-texture
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.theisegoria.neural-texture
+  NeuralTextureStudioUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    sources: [UITests]
+    dependencies:
+      - target: NeuralTextureStudioApp
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.theisegoria.neuraltexturestudio.uitests
+        TEST_TARGET_NAME: NeuralTextureStudioApp
+schemes:
+  Neural Texture Studio:
+    build:
+      targets:
+        NeuralTextureStudioApp: all
+        NeuralTextureCLI: all
+    run:
+      config: Release
+    test:
+      config: Debug
+      gatherCoverageData: false
+      targets:
+        - package: NeuralTextureStudio/NeuralTextureKitTests
+        - NeuralTextureStudioUITests
+    archive:
+      config: Release
+  # The UI tour in Release, so training in the screenshots runs at full speed (Scripts/screenshots.sh).
+  Screenshot Tour:
+    build:
+      targets:
+        NeuralTextureStudioApp: all
+        NeuralTextureStudioUITests: [test]
+    test:
+      config: Release
+      targets:
+        - NeuralTextureStudioUITests
+  neural-texture:
+    build:
+      targets:
+        NeuralTextureCLI: all
+    run:
+      config: Debug
+      commandLineArguments:
+        "demo /tmp/WornPanels": true
+    archive:
+      config: Release

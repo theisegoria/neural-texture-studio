@@ -1,0 +1,613 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		03E382AEB31E1D0268ACE591 /* StudioModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E69EFC285787DE058834219D /* StudioModel.swift */; };
+		1F8DFF24AD5B6D1EC789DBF0 /* NeuralTextureStudioApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8815CF2D5091893B995CD3D9 /* NeuralTextureStudioApp.swift */; };
+		39F199292D1B3799B0DD3FAD /* WornPanels in Resources */ = {isa = PBXBuildFile; fileRef = A6267AFC0297D515020AA688 /* WornPanels */; };
+		473B5EFF5EED3ED8350FA2D4 /* NeuralTextureKit in Frameworks */ = {isa = PBXBuildFile; productRef = 9187EFDAD3C4363CDBE503AE /* NeuralTextureKit */; };
+		77EA00F37E27922AB14316A7 /* ScreenshotTour.swift in Sources */ = {isa = PBXBuildFile; fileRef = A86E1AC7C9D42F321FC8D5E4 /* ScreenshotTour.swift */; };
+		88F2E14CFE56B3D4F1D406B1 /* Workspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = E962B8FC84103FC01462A680 /* Workspace.swift */; };
+		8B7B5B39A350D88C0B3827EE /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3454B59B03E7A71DC9319FEE /* ContentView.swift */; };
+		B378344A38668715368C8BAA /* NeuralTextureStudio.icon in Resources */ = {isa = PBXBuildFile; fileRef = CE92886F0AA7BE76F92F332C /* NeuralTextureStudio.icon */; };
+		BB4E604DBA173D1E96B8EACF /* InspectorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23675897FC396C887F10345E /* InspectorView.swift */; };
+		D6237C71801B504B57C46307 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E785B844A04472AEFAE56F0 /* main.swift */; };
+		F12139833048F038945EFC60 /* WornPanels.ntex in Resources */ = {isa = PBXBuildFile; fileRef = 2E29F64D8991C42D8E0095B8 /* WornPanels.ntex */; };
+		FD11E452B48614EA7EBCDC54 /* TextureViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 776B84589EB3F1BFEA78916F /* TextureViewer.swift */; };
+		FE74E85B25C44BF83FE4696D /* NeuralTextureKit in Frameworks */ = {isa = PBXBuildFile; productRef = AB6D64BDCB92343C572CDFE3 /* NeuralTextureKit */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		F47CEF88B83FA729C0795340 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = BBE2E82BEB9C9DD0B7CFC62B /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D1490781C60595CA0542863A;
+			remoteInfo = NeuralTextureStudioApp;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		21E0DED9188FA1E04F833AFA /* NeuralTextureStudioUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NeuralTextureStudioUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		23675897FC396C887F10345E /* InspectorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InspectorView.swift; sourceTree = "<group>"; };
+		2E29F64D8991C42D8E0095B8 /* WornPanels.ntex */ = {isa = PBXFileReference; path = WornPanels.ntex; sourceTree = "<group>"; };
+		3454B59B03E7A71DC9319FEE /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		3E785B844A04472AEFAE56F0 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
+		45A1730CF79F58E6A6C7FD43 /* NeuralTextureCLI */ = {isa = PBXFileReference; includeInIndex = 0; path = NeuralTextureCLI; sourceTree = BUILT_PRODUCTS_DIR; };
+		754D7BB1161CC91AECC9212C /* NeuralTextureStudioApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NeuralTextureStudioApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		776B84589EB3F1BFEA78916F /* TextureViewer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextureViewer.swift; sourceTree = "<group>"; };
+		8815CF2D5091893B995CD3D9 /* NeuralTextureStudioApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NeuralTextureStudioApp.swift; sourceTree = "<group>"; };
+		A6267AFC0297D515020AA688 /* WornPanels */ = {isa = PBXFileReference; lastKnownFileType = folder; name = WornPanels; path = Sources/NeuralTextureStudio/Resources/WornPanels; sourceTree = SOURCE_ROOT; };
+		A86E1AC7C9D42F321FC8D5E4 /* ScreenshotTour.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotTour.swift; sourceTree = "<group>"; };
+		CE92886F0AA7BE76F92F332C /* NeuralTextureStudio.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = NeuralTextureStudio.icon; sourceTree = "<group>"; };
+		E69EFC285787DE058834219D /* StudioModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioModel.swift; sourceTree = "<group>"; };
+		E962B8FC84103FC01462A680 /* Workspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Workspace.swift; sourceTree = "<group>"; };
+		FD0D436E7C7B742532DFB02F /* Neural Texture Studio */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "Neural Texture Studio"; path = .; sourceTree = SOURCE_ROOT; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A1FA2D77CA97114E92B042FF /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				473B5EFF5EED3ED8350FA2D4 /* NeuralTextureKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E3A198EB2B5E6692F06D51A1 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FE74E85B25C44BF83FE4696D /* NeuralTextureKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		5B968059A73707B353ACF6B1 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				CC06F2BBF149FFA1D691E3AD /* neural-texture */,
+				64494A8B53B212A7D2991A5F /* NeuralTextureStudio */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		64494A8B53B212A7D2991A5F /* NeuralTextureStudio */ = {
+			isa = PBXGroup;
+			children = (
+				3454B59B03E7A71DC9319FEE /* ContentView.swift */,
+				23675897FC396C887F10345E /* InspectorView.swift */,
+				8815CF2D5091893B995CD3D9 /* NeuralTextureStudioApp.swift */,
+				E69EFC285787DE058834219D /* StudioModel.swift */,
+				776B84589EB3F1BFEA78916F /* TextureViewer.swift */,
+				E962B8FC84103FC01462A680 /* Workspace.swift */,
+				926591905A9F111E4526D3B0 /* Resources */,
+			);
+			path = NeuralTextureStudio;
+			sourceTree = "<group>";
+		};
+		8C4F88DBAD6528370F5EE7B3 /* UITests */ = {
+			isa = PBXGroup;
+			children = (
+				A86E1AC7C9D42F321FC8D5E4 /* ScreenshotTour.swift */,
+			);
+			path = UITests;
+			sourceTree = "<group>";
+		};
+		913795BE77BA84AA6EFD5A84 /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				FD0D436E7C7B742532DFB02F /* Neural Texture Studio */,
+			);
+			name = Packages;
+			sourceTree = "<group>";
+		};
+		926591905A9F111E4526D3B0 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				A6267AFC0297D515020AA688 /* WornPanels */,
+				2E29F64D8991C42D8E0095B8 /* WornPanels.ntex */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		AF4B97C63E628EB6F585CE74 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				45A1730CF79F58E6A6C7FD43 /* NeuralTextureCLI */,
+				754D7BB1161CC91AECC9212C /* NeuralTextureStudioApp.app */,
+				21E0DED9188FA1E04F833AFA /* NeuralTextureStudioUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		B624513253CFB9FD7BA6D95B = {
+			isa = PBXGroup;
+			children = (
+				913795BE77BA84AA6EFD5A84 /* Packages */,
+				C66B389EA0B99FFC6438DE55 /* Resources */,
+				5B968059A73707B353ACF6B1 /* Sources */,
+				8C4F88DBAD6528370F5EE7B3 /* UITests */,
+				AF4B97C63E628EB6F585CE74 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		C66B389EA0B99FFC6438DE55 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				CE92886F0AA7BE76F92F332C /* NeuralTextureStudio.icon */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		CC06F2BBF149FFA1D691E3AD /* neural-texture */ = {
+			isa = PBXGroup;
+			children = (
+				3E785B844A04472AEFAE56F0 /* main.swift */,
+			);
+			path = "neural-texture";
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		62C90FA2354AD5125F825DBB /* NeuralTextureStudioUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 344A2E62947E1E97849FDB09 /* Build configuration list for PBXNativeTarget "NeuralTextureStudioUITests" */;
+			buildPhases = (
+				3E695F5CDCF20BDA77FC4DAE /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				41430F337A7461B6003BE807 /* PBXTargetDependency */,
+			);
+			name = NeuralTextureStudioUITests;
+			packageProductDependencies = (
+			);
+			productName = NeuralTextureStudioUITests;
+			productReference = 21E0DED9188FA1E04F833AFA /* NeuralTextureStudioUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		C816A8BB9F3ABC6DAED388D4 /* NeuralTextureCLI */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5F77A6CB0A4458CC0F76D862 /* Build configuration list for PBXNativeTarget "NeuralTextureCLI" */;
+			buildPhases = (
+				4E25FB19316AC758570364DD /* Sources */,
+				A1FA2D77CA97114E92B042FF /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = NeuralTextureCLI;
+			packageProductDependencies = (
+				9187EFDAD3C4363CDBE503AE /* NeuralTextureKit */,
+			);
+			productName = NeuralTextureCLI;
+			productReference = 45A1730CF79F58E6A6C7FD43 /* NeuralTextureCLI */;
+			productType = "com.apple.product-type.tool";
+		};
+		D1490781C60595CA0542863A /* NeuralTextureStudioApp */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 445945933EE7E8BBB5241C9D /* Build configuration list for PBXNativeTarget "NeuralTextureStudioApp" */;
+			buildPhases = (
+				D06869DF0CC099B6E318E915 /* Sources */,
+				032F0BC4A8E55B9218FC6E84 /* Resources */,
+				E3A198EB2B5E6692F06D51A1 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = NeuralTextureStudioApp;
+			packageProductDependencies = (
+				AB6D64BDCB92343C572CDFE3 /* NeuralTextureKit */,
+			);
+			productName = NeuralTextureStudioApp;
+			productReference = 754D7BB1161CC91AECC9212C /* NeuralTextureStudioApp.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		BBE2E82BEB9C9DD0B7CFC62B /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 2710;
+				TargetAttributes = {
+					62C90FA2354AD5125F825DBB = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Manual;
+						TestTargetID = D1490781C60595CA0542863A;
+					};
+					C816A8BB9F3ABC6DAED388D4 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Manual;
+					};
+					D1490781C60595CA0542863A = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Manual;
+					};
+				};
+			};
+			buildConfigurationList = 90673305B9FF98E8B7A8EC54 /* Build configuration list for PBXProject "Neural Texture Studio" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = B624513253CFB9FD7BA6D95B;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				4DA5C5881D8C0F345AC5DA2A /* XCLocalSwiftPackageReference "." */,
+			);
+			preferredProjectObjectVersion = 77;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				C816A8BB9F3ABC6DAED388D4 /* NeuralTextureCLI */,
+				D1490781C60595CA0542863A /* NeuralTextureStudioApp */,
+				62C90FA2354AD5125F825DBB /* NeuralTextureStudioUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		032F0BC4A8E55B9218FC6E84 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B378344A38668715368C8BAA /* NeuralTextureStudio.icon in Resources */,
+				39F199292D1B3799B0DD3FAD /* WornPanels in Resources */,
+				F12139833048F038945EFC60 /* WornPanels.ntex in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		3E695F5CDCF20BDA77FC4DAE /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				77EA00F37E27922AB14316A7 /* ScreenshotTour.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4E25FB19316AC758570364DD /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D6237C71801B504B57C46307 /* main.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D06869DF0CC099B6E318E915 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8B7B5B39A350D88C0B3827EE /* ContentView.swift in Sources */,
+				BB4E604DBA173D1E96B8EACF /* InspectorView.swift in Sources */,
+				1F8DFF24AD5B6D1EC789DBF0 /* NeuralTextureStudioApp.swift in Sources */,
+				03E382AEB31E1D0268ACE591 /* StudioModel.swift in Sources */,
+				FD11E452B48614EA7EBCDC54 /* TextureViewer.swift in Sources */,
+				88F2E14CFE56B3D4F1D406B1 /* Workspace.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		41430F337A7461B6003BE807 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = D1490781C60595CA0542863A /* NeuralTextureStudioApp */;
+			targetProxy = F47CEF88B83FA729C0795340 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		0EEF26A5F85311A17D06FC07 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				COMBINE_HIDPI_IMAGES = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.theisegoria.neuraltexturestudio.uitests;
+				SDKROOT = macosx;
+				TEST_TARGET_NAME = NeuralTextureStudioApp;
+			};
+			name = Debug;
+		};
+		5DFB038386463263F194AC24 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				COMBINE_HIDPI_IMAGES = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.theisegoria.neuraltexturestudio.uitests;
+				SDKROOT = macosx;
+				TEST_TARGET_NAME = NeuralTextureStudioApp;
+			};
+			name = Release;
+		};
+		6C8D328CF1FDF1D376694F60 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = NeuralTextureStudio;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Support/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.theisegoria.neuraltexturestudio;
+				PRODUCT_NAME = "Neural Texture Studio";
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		75320F54788C7F1B0AF89B28 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "io.github.theisegoria.neural-texture";
+				PRODUCT_NAME = "neural-texture";
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+		7DC2819F6369FC115DAB197C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = NeuralTextureStudio;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Support/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.theisegoria.neuraltexturestudio;
+				PRODUCT_NAME = "Neural Texture Studio";
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+		CDAE319571B315B3988592D8 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COPY_PHASE_STRIP = NO;
+				DEAD_CODE_STRIPPING = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_HARDENED_RUNTIME = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		DB475648F93718EDB2B4854C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COPY_PHASE_STRIP = NO;
+				DEAD_CODE_STRIPPING = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = "";
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		EE0303A7A7ED282AFE3736B4 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "io.github.theisegoria.neural-texture";
+				PRODUCT_NAME = "neural-texture";
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		344A2E62947E1E97849FDB09 /* Build configuration list for PBXNativeTarget "NeuralTextureStudioUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0EEF26A5F85311A17D06FC07 /* Debug */,
+				5DFB038386463263F194AC24 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		445945933EE7E8BBB5241C9D /* Build configuration list for PBXNativeTarget "NeuralTextureStudioApp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7DC2819F6369FC115DAB197C /* Debug */,
+				6C8D328CF1FDF1D376694F60 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		5F77A6CB0A4458CC0F76D862 /* Build configuration list for PBXNativeTarget "NeuralTextureCLI" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				75320F54788C7F1B0AF89B28 /* Debug */,
+				EE0303A7A7ED282AFE3736B4 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		90673305B9FF98E8B7A8EC54 /* Build configuration list for PBXProject "Neural Texture Studio" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				CDAE319571B315B3988592D8 /* Debug */,
+				DB475648F93718EDB2B4854C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		4DA5C5881D8C0F345AC5DA2A /* XCLocalSwiftPackageReference "." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = .;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		9187EFDAD3C4363CDBE503AE /* NeuralTextureKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = NeuralTextureKit;
+		};
+		AB6D64BDCB92343C572CDFE3 /* NeuralTextureKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = NeuralTextureKit;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = BBE2E82BEB9C9DD0B7CFC62B /* Project object */;
+}

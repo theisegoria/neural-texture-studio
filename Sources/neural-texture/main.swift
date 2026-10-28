@@ -1,0 +1,267 @@
+import Foundation
+import NeuralTextureKit
+
+let usage = """
+neural-texture: random-access neural texture compression for PBR materials
+
+USAGE
+  neural-texture demo <folder> [--size N]
+      Writes the procedural demo material's nine maps as PNGs.
+  neural-texture scan <folder>
+      Lists a folder's images and the channel role guessed for each.
+  neural-texture train <folder> [-o model.ntex] [options]
+      Trains a model for the material in <folder> (roles from file names).
+        --density quality|balanced|compact   latent density (default quality, 2/4)
+        --length preview|standard|thorough   training length (default standard)
+        --steps N --batch N --seed N         explicit schedule
+        --hidden 32|64                       hidden-layer width (default 32)
+        --backend auto|gpu|cpu               (default auto)
+        --max-size N                         train at most N x N (power of two)
+        --role file=role                     override a guessed role (repeatable)
+        --flip-green file                    treat a normal map as DirectX (-Y)
+        --compare                            also measure BC and ASTC 4x4 baselines
+        --report report.json                 write the metrics as JSON
+  neural-texture batch <folder>... -o <output folder> [train options]
+      Trains every material folder in turn.
+  neural-texture inspect <model.ntex> [--material <folder>]
+      Prints the model's layout and size; with --material, its error against the source.
+  neural-texture decode <model.ntex> <output folder> [--mip N]
+      Decodes every channel of one mip to PNG.
+  neural-texture export-decoder <folder>
+      Writes the reference decoder (Metal shader, C header) and the format specification.
+
+Roles: \(ChannelRole.allCases.map(\.rawValue).joined(separator: ", "))
+"""
+
+struct Failure: Error { var message: String }
+
+var args = Array(CommandLine.arguments.dropFirst())
+guard let command = args.first else { print(usage); exit(0) }
+args.removeFirst()
+
+@MainActor func option(_ name: String) -> String? {
+    guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
+    let value = args[i + 1]
+    args.removeSubrange(i...i + 1)
+    return value
+}
+@MainActor func options(_ name: String) -> [String] {
+    var values: [String] = []
+    while let v = option(name) { values.append(v) }
+    return values
+}
+@MainActor func flag(_ name: String) -> Bool {
+    guard let i = args.firstIndex(of: name) else { return false }
+    args.remove(at: i); return true
+}
+func url(_ path: String) -> URL { URL(filePath: (path as NSString).expandingTildeInPath) }
+func format(bytes: Int) -> String { ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .binary) }
+func pad(_ s: String, _ n: Int) -> String { s.count >= n ? s : s + String(repeating: " ", count: n - s.count) }
+func fixed(_ v: Double, _ digits: Int = 2) -> String { String(format: "%.\(digits)f", v) }
+
+func printReport(_ report: QualityReport, mips: Int? = nil) {
+    let count = min(mips ?? report.mips.count, report.mips.count)
+    print("  " + pad("channel", 20) + (0..<count).map { pad("mip \($0)", 18) }.joined())
+    for role in report.roles {
+        var line = "  " + pad(role.title, 20)
+        for m in 0..<count {
+            guard let e = report.error(role, mip: m) else { continue }
+            var cell = "\(fixed(e.psnr, 1)) dB"
+            if let a = e.angleDegrees { cell += " \(fixed(a, 2))°" }
+            line += pad(cell, 18)
+        }
+        print(line)
+    }
+}
+
+struct TrainOptions {
+    var density = LatentDensity.quality
+    var length = TrainingLength.standard
+    var steps: Int?, batch: Int?, seed: UInt64?
+    var hidden = 32
+    var backend = TrainingBackend.automatic
+    var maxSize: Int?
+    var compare = false
+    var report: URL?
+    var roleOverrides: [String: ChannelRole] = [:]
+    var flips: Set<String> = []
+
+    @MainActor static func parse() throws -> TrainOptions {
+        var o = TrainOptions()
+        if let d = option("--density") { guard let v = LatentDensity(rawValue: d) else { throw Failure(message: "unknown density \(d)") }; o.density = v }
+        if let l = option("--length") { guard let v = TrainingLength(rawValue: l) else { throw Failure(message: "unknown length \(l)") }; o.length = v }
+        o.steps = option("--steps").flatMap(Int.init); o.batch = option("--batch").flatMap(Int.init)
+        o.seed = option("--seed").flatMap { UInt64($0) }
+        if let h = option("--hidden").flatMap(Int.init) { o.hidden = h }
+        if let b = option("--backend") {
+            switch b {
+            case "auto", "automatic": o.backend = .automatic
+            case "gpu": o.backend = .gpu
+            case "cpu": o.backend = .cpu
+            default: throw Failure(message: "unknown backend \(b)")
+            }
+        }
+        o.maxSize = option("--max-size").flatMap(Int.init)
+        o.compare = flag("--compare")
+        o.report = option("--report").map(url)
+        for pair in options("--role") {
+            let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
+            guard parts.count == 2, let role = ChannelRole(rawValue: parts[1]) else {
+                throw Failure(message: "--role expects file=role")
+            }
+            o.roleOverrides[parts[0]] = role
+        }
+        o.flips = Set(options("--flip-green"))
+        return o
+    }
+
+    func settings(size: Int) -> TrainingSettings {
+        var s = TrainingSettings(density: density, quality: length, size: size, backend: backend)
+        s.hiddenWidth = hidden
+        if let batch { s.batch = batch; s.steps = length.steps(size: size, batch: batch) }
+        if let steps { s.steps = steps }
+        if let seed { s.seed = seed }
+        return s
+    }
+}
+
+func loadMaterial(_ folder: URL, _ o: TrainOptions) throws -> MaterialTarget {
+    var sources = try ChannelDetection.scan(folder: folder)
+    for i in sources.indices {
+        let name = sources[i].url.lastPathComponent
+        if let role = o.roleOverrides[name] {
+            for j in sources.indices where sources[j].role == role { sources[j].role = nil }
+            sources[i].role = role
+        }
+        if o.flips.contains(name) { sources[i].flipGreen = true }
+    }
+    for s in sources { print("  \(pad(s.url.lastPathComponent, 36)) \(s.role?.title ?? "(unassigned)")\(s.flipGreen ? " (DirectX green)" : "")") }
+    return try MaterialImporter.makeTarget(name: folder.lastPathComponent, sources: sources, sizeLimit: o.maxSize)
+}
+
+struct Receipt: Codable {
+    var material: String
+    var size: Int
+    var density: String
+    var steps: Int
+    var batch: Int
+    var backend: String
+    var seconds: Double
+    var modelBytes: Int
+    var bitsPerTexel: Double
+    var meanPSNR: Double
+    var report: QualityReport
+    var baselines: [BaselineReceipt]
+}
+struct BaselineReceipt: Codable { var codec: String; var bytes: Int; var meanPSNR: Double; var report: QualityReport }
+
+func train(folder: URL, output: URL, _ o: TrainOptions) throws {
+    print("Material \(folder.lastPathComponent)")
+    let target = try loadMaterial(folder, o)
+    let settings = o.settings(size: target.size)
+    let trainer = try NeuralTextureTrainer(target: target, settings: settings)
+    print("Training \(target.size)x\(target.size), \(target.layout.roles.count) channels (\(target.outputs) outputs), \(settings.density.title) \(settings.density.detail), \(settings.steps) steps x \(settings.batch) on \(trainer.backendName)")
+    let started = Date()
+    var lastLine = Date.distantPast
+    let model = try trainer.train(reportEvery: 25) { p in
+        if Date().timeIntervalSince(lastLine) > 2 || p.step == p.steps {
+            lastLine = Date()
+            let eta = p.elapsed / max(p.fraction, 1e-6) - p.elapsed
+            print("  step \(pad("\(p.step)/\(p.steps)", 14)) loss \(String(format: "%.3e", p.loss))  \(fixed(p.samplesPerSecond / 1e6, 2))M texels/s  eta \(Int(eta)) s\(p.quantizationAware ? "  (quantization-aware)" : "")")
+        }
+        return .proceed
+    }
+    let seconds = Date().timeIntervalSince(started)
+    try NTEXFormat.write(model, to: output)
+    let report = QualityReport.measure(model: model, against: target)
+    print("Wrote \(output.path) (\(format(bytes: model.payloadBytes)), \(fixed(model.bitsPerTexel)) bits per texel for all channels) in \(fixed(seconds, 1)) s")
+    printReport(report, mips: 4)
+    print("  mean mip-0 PSNR \(fixed(report.meanPSNR(), 2)) dB")
+    var baselines: [BaselineReceipt] = []
+    if o.compare {
+        for codec in BlockCompressionBaseline.Codec.allCases {
+            let b = try BlockCompressionBaseline.measure(target, codec: codec)
+            baselines.append(BaselineReceipt(codec: codec.title, bytes: b.bytes, meanPSNR: b.report.meanPSNR(), report: b.report))
+            print("\(codec.title): \(format(bytes: b.bytes)) (\(fixed(Double(b.bytes) / Double(model.payloadBytes)))x the neural model), mean mip-0 PSNR \(fixed(b.report.meanPSNR(), 2)) dB")
+            printReport(b.report, mips: 1)
+        }
+    }
+    if let path = o.report {
+        let receipt = Receipt(material: target.name, size: target.size, density: settings.density.rawValue, steps: trainer.step,
+                              batch: settings.batch, backend: trainer.backendName, seconds: seconds, modelBytes: model.payloadBytes,
+                              bitsPerTexel: model.bitsPerTexel, meanPSNR: report.meanPSNR(), report: report, baselines: baselines)
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(receipt).write(to: path)
+        print("Wrote \(path.path)")
+    }
+}
+
+do {
+    switch command {
+    case "demo":
+        let size = option("--size").flatMap(Int.init) ?? 512
+        guard let path = args.first else { throw Failure(message: "demo needs a folder") }
+        try DemoMaterial.write(to: url(path), size: size)
+        print("Wrote the \(DemoMaterial.name) demo (\(size)x\(size), nine maps) to \(path)")
+    case "scan":
+        guard let path = args.first else { throw Failure(message: "scan needs a folder") }
+        for s in try ChannelDetection.scan(folder: url(path)) {
+            print("\(pad(s.url.lastPathComponent, 40)) \(s.role?.rawValue ?? "-")\(s.flipGreen ? " (DirectX green)" : "")")
+        }
+    case "train":
+        let output = option("-o")
+        let o = try TrainOptions.parse()
+        guard let path = args.first else { throw Failure(message: "train needs a material folder") }
+        let folder = url(path)
+        try train(folder: folder, output: output.map(url) ?? folder.deletingLastPathComponent().appending(path: folder.lastPathComponent + ".ntex"), o)
+    case "batch":
+        guard let out = option("-o") else { throw Failure(message: "batch needs -o <output folder>") }
+        let o = try TrainOptions.parse()
+        try FileManager.default.createDirectory(at: url(out), withIntermediateDirectories: true)
+        for (i, path) in args.enumerated() {
+            print("[\(i + 1)/\(args.count)]", terminator: " ")
+            let folder = url(path)
+            var each = o
+            each.report = o.report == nil ? nil : url(out).appending(path: folder.lastPathComponent + ".json")
+            try train(folder: folder, output: url(out).appending(path: folder.lastPathComponent + ".ntex"), each)
+        }
+    case "inspect":
+        let material = option("--material")
+        guard let path = args.first else { throw Failure(message: "inspect needs a .ntex file") }
+        let model = try NTEXFormat.read(url(path))
+        print("\(model.name): \(model.size)x\(model.size), \(model.mips) mips, divisors \(model.aDivisor)/\(model.bDivisor), hidden \(model.hiddenWidth)")
+        print("Channels: " + model.layout.entries.map { "\($0.role.rawValue)[\($0.firstOutput)..<\($0.firstOutput + $0.components)]" }.joined(separator: " "))
+        print("Payload \(format(bytes: model.payloadBytes)), \(fixed(model.bitsPerTexel)) bits per texel")
+        if let material {
+            let target = try loadMaterial(url(material), TrainOptions())
+            printReport(QualityReport.measure(model: model, against: target))
+        }
+    case "decode":
+        let mip = option("--mip").flatMap(Int.init) ?? 0
+        guard args.count >= 2 else { throw Failure(message: "decode needs a .ntex file and an output folder") }
+        let model = try NTEXFormat.read(url(args[0]))
+        guard mip < model.mips else { throw Failure(message: "the model has \(model.mips) mips") }
+        let folder = url(args[1])
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let decoded = model.decodeMip(mip), extent = model.size >> mip
+        for role in model.layout.roles {
+            let file = folder.appending(path: "\(model.name)_\(role.rawValue)_mip\(mip).png")
+            try TextureImage.writePNG(rgba: model.decodedRGBA(mip: mip, role: role, decoded: decoded), width: extent, height: extent,
+                                      to: file, bitDepth: role == .height ? 16 : 8, channels: role.components == 1 ? 1 : 3)
+            print("Wrote \(file.path)")
+        }
+    case "export-decoder":
+        guard let path = args.first else { throw Failure(message: "export-decoder needs a folder") }
+        for file in try ReferenceDecoder.export(to: url(path)) { print("Wrote \(file.path)") }
+    case "help", "--help", "-h":
+        print(usage)
+    default:
+        throw Failure(message: "unknown command \(command)\n\n\(usage)")
+    }
+} catch let failure as Failure {
+    FileHandle.standardError.write(Data("error: \(failure.message)\n".utf8))
+    exit(1)
+} catch {
+    FileHandle.standardError.write(Data("error: \(error.localizedDescription)\n".utf8))
+    exit(1)
+}
