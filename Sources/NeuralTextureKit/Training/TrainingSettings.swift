@@ -38,6 +38,11 @@ public struct TrainingSettings: Codable, Sendable, Hashable {
     public var quantizeFrom: Float = 0.7
     /// Mip draw probability is proportional to texels^balance (at least 2% per mip).
     public var mipBalance: Float = 0.5
+    /// Adaptive balance exponent γ: every 50 steps, each mip's draw probability and each channel's loss
+    /// weight are scaled by (its running error / the average)^γ, clamped to [0.5, 3], which pulls the
+    /// errors of hard channels and coarse mips toward the rest. nil means the default; 0 disables it.
+    public var adaptiveBalance: Float?
+    public var balanceExponent: Float { adaptiveBalance ?? 0.5 }
     /// Loss weight per role (default 1).
     public var roleWeights: [ChannelRole: Float] = [:]
     public var backend: TrainingBackend = .automatic

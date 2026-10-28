@@ -26,8 +26,9 @@ final class GraphMLP: MLPBackend {
     let queue: MTLCommandQueue
     private let graph = MPSGraph()
     let featureBuffer, targetBuffer, featureGradientBuffer, parameterBuffer, parameterGradientBuffer, weightBuffer, lossBuffer: MTLBuffer
+    let sampleErrorBuffer, outputErrorBuffer: MTLBuffer
     private let xTensor, tTensor, pTensor, wTensor: MPSGraphTensor
-    private let lossTensor, dxTensor, dpTensor: MPSGraphTensor
+    private let lossTensor, dxTensor, dpTensor, sampleErrorTensor, outputErrorTensor: MPSGraphTensor
     private let feeds: [MPSGraphTensor: MPSGraphTensorData]
     private let results: [MPSGraphTensor: MPSGraphTensorData]
 
@@ -43,6 +44,7 @@ final class GraphMLP: MLPBackend {
         featureGradientBuffer = try buffer(B * s.features)
         parameterBuffer = try buffer(s.parameterCount); parameterGradientBuffer = try buffer(s.parameterCount)
         weightBuffer = try buffer(s.outputs); lossBuffer = try buffer(1)
+        sampleErrorBuffer = try buffer(B); outputErrorBuffer = try buffer(s.outputs)
         features = featureBuffer.contents().assumingMemoryBound(to: Float.self)
         targets = targetBuffer.contents().assumingMemoryBound(to: Float.self)
         featureGradient = featureGradientBuffer.contents().assumingMemoryBound(to: Float.self)
@@ -73,6 +75,10 @@ final class GraphMLP: MLPBackend {
         let scaled = g.multiplication(total, g.constant(1 / Double(B), dataType: .float32), name: nil)
         let grads = g.gradients(of: scaled, with: [xTensor, pTensor], name: nil)
         lossTensor = total
+        // Unweighted squared error per sample and per output, for the adaptive mip and channel balance.
+        let squared = g.multiplication(error, error, name: nil)
+        sampleErrorTensor = g.reshape(g.reductionSum(with: squared, axis: 1, name: nil), shape: dims(B), name: nil)
+        outputErrorTensor = g.reshape(g.reductionSum(with: squared, axis: 0, name: nil), shape: dims(s.outputs), name: nil)
         dxTensor = grads[xTensor]!
         dpTensor = grads[pTensor]!
 
@@ -80,7 +86,8 @@ final class GraphMLP: MLPBackend {
         feeds = [xTensor: data(featureBuffer, dims(B, s.features)), tTensor: data(targetBuffer, dims(B, s.outputs)),
                  pTensor: data(parameterBuffer, dims(s.parameterCount)), wTensor: data(weightBuffer, dims(s.outputs))]
         results = [lossTensor: data(lossBuffer, dims(1)), dxTensor: data(featureGradientBuffer, dims(B, s.features)),
-                   dpTensor: data(parameterGradientBuffer, dims(s.parameterCount))]
+                   dpTensor: data(parameterGradientBuffer, dims(s.parameterCount)),
+                   sampleErrorTensor: data(sampleErrorBuffer, dims(B)), outputErrorTensor: data(outputErrorBuffer, dims(s.outputs))]
     }
 
     /// Encodes the forward and backward pass into a command buffer shared with the training kernels.
@@ -89,6 +96,11 @@ final class GraphMLP: MLPBackend {
     }
 
     var deviceName: String { device.name }
+    var sampleError: UnsafeMutablePointer<Float> { sampleErrorBuffer.contents().assumingMemoryBound(to: Float.self) }
+    var outputError: [Double] {
+        let p = outputErrorBuffer.contents().assumingMemoryBound(to: Float.self)
+        return (0..<shape.outputs).map { Double(p[$0]) }
+    }
 
     func run(parameters: [Float], outputWeights: [Float], parameterGradient: inout [Float]) throws -> Double {
         parameters.withUnsafeBytes { parameterBuffer.contents().copyMemory(from: $0.baseAddress!, byteCount: $0.count) }

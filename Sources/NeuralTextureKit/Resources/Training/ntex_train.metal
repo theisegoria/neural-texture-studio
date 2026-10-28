@@ -51,6 +51,7 @@ kernel void ntex_gather(constant NTEXTrainStep &k [[buffer(0)]],
                         device float *targets [[buffer(9)]],
                         device uint *cornerCells [[buffer(10)]],
                         device float *cornerWeights [[buffer(11)]],
+                        device uint *sampleMips [[buffer(12)]],
                         uint s [[thread_position_in_grid]]) {
     if (s >= k.batch) return;
     ulong seed = ulong(k.seed.x) | (ulong(k.seed.y) << 32), step = ulong(k.stepSeed.x) | (ulong(k.stepSeed.y) << 32);
@@ -58,6 +59,7 @@ kernel void ntex_gather(constant NTEXTrainStep &k [[buffer(0)]],
     float r = uniform01(state);
     uint mip = 0;
     while (mip + 1 < k.mips && r >= mipCDF[mip]) ++mip;
+    sampleMips[s] = mip;
     uint extent = k.size >> mip;
     uint x = below(state, extent), y = below(state, extent);
     float u = (float(x) + 0.5f) / float(extent), v = (float(y) + 0.5f) / float(extent);
@@ -99,6 +101,31 @@ kernel void ntex_gather(constant NTEXTrainStep &k [[buffer(0)]],
     device const float *src = texels + texelOffsets[mip] + (y * extent + x) * k.outputs;
     device float *t = targets + s * k.outputs;
     for (uint o = 0; o < k.outputs; ++o) t[o] = src[o];
+}
+
+/// Accumulates each mip's unweighted error and sample count, and each output's error, between the
+/// CPU's balance updates. A SIMD-group pre-sum keeps the atomics on the few mip slots cheap.
+kernel void ntex_accumulate_errors(constant NTEXTrainStep &k [[buffer(0)]],
+                                   device const float *sampleError [[buffer(1)]],
+                                   device const uint *sampleMips [[buffer(2)]],
+                                   device const float *outputError [[buffer(3)]],
+                                   device atomic_float *mipError [[buffer(4)]],
+                                   device atomic_uint *mipCount [[buffer(5)]],
+                                   device atomic_float *outputErrorSum [[buffer(6)]],
+                                   uint s [[thread_position_in_grid]],
+                                   uint lane [[thread_index_in_simdgroup]]) {
+    if (s < k.outputs) atomic_fetch_add_explicit(&outputErrorSum[s], outputError[s], memory_order_relaxed);
+    bool valid = s < k.batch;
+    uint mip = valid ? sampleMips[s] : 0xFFFFFFFFu;
+    float e = valid ? sampleError[s] : 0.0f;
+    for (uint m = 0; m < k.mips; ++m) {
+        float sum = simd_sum(mip == m ? e : 0.0f);
+        uint count = simd_sum(mip == m ? 1u : 0u);
+        if (lane == 0 && count > 0) {
+            atomic_fetch_add_explicit(&mipError[m], sum, memory_order_relaxed);
+            atomic_fetch_add_explicit(&mipCount[m], count, memory_order_relaxed);
+        }
+    }
 }
 
 /// One thread per (sample, corner): scatter the latent part of the feature gradient into the cell.

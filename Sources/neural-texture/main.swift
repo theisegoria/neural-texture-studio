@@ -5,7 +5,7 @@ let usage = """
 neural-texture: random-access neural texture compression for PBR materials
 
 USAGE
-  neural-texture demo <folder> [--size N]
+  neural-texture demo <folder> [--size N] [--seed N]
       Writes the procedural demo material's nine maps as PNGs.
   neural-texture scan <folder>
       Lists a folder's images and the channel role guessed for each.
@@ -15,6 +15,7 @@ USAGE
         --length preview|standard|thorough   training length (default standard)
         --steps N --batch N --seed N         explicit schedule
         --hidden 32|64                       hidden-layer width (default 32)
+        --balance γ                          adaptive mip/channel balance exponent (default 0.5, 0 = off)
         --backend auto|gpu|cpu               (default auto)
         --max-size N                         train at most N x N (power of two)
         --role file=role                     override a guessed role (repeatable)
@@ -87,6 +88,7 @@ struct TrainOptions {
     var length = TrainingLength.standard
     var steps: Int?, batch: Int?, seed: UInt64?
     var hidden = 32
+    var balance: Float?
     var backend = TrainingBackend.automatic
     var maxSize: Int?
     var compare = false
@@ -104,6 +106,7 @@ struct TrainOptions {
         o.steps = option("--steps").flatMap(Int.init); o.batch = option("--batch").flatMap(Int.init)
         o.seed = option("--seed").flatMap { UInt64($0) }
         if let h = option("--hidden").flatMap(Int.init) { o.hidden = h }
+        o.balance = option("--balance").flatMap(Float.init)
         if let b = option("--backend") {
             switch b {
             case "auto", "automatic": o.backend = .automatic
@@ -144,6 +147,7 @@ struct TrainOptions {
     func settings(size: Int) -> TrainingSettings {
         var s = TrainingSettings(density: density, quality: length, size: size, backend: backend)
         s.hiddenWidth = hidden
+        if let balance { s.adaptiveBalance = balance }
         if let batch { s.batch = batch; s.steps = length.steps(size: size, batch: batch) }
         if let steps { s.steps = steps }
         if let seed { s.seed = seed }
@@ -247,8 +251,9 @@ do {
     switch command {
     case "demo":
         let size = option("--size").flatMap(Int.init) ?? 512
+        let seed = option("--seed").flatMap { UInt64($0) } ?? 7
         guard let path = args.first else { throw Failure(message: "demo needs a folder") }
-        try DemoMaterial.write(to: url(path), size: size)
+        try DemoMaterial.write(to: url(path), size: size, seed: seed)
         print("Wrote the \(DemoMaterial.name) demo (\(size)x\(size), nine maps) to \(path)")
     case "scan":
         guard let path = args.first else { throw Failure(message: "scan needs a folder") }

@@ -27,6 +27,10 @@ protocol MLPBackend: AnyObject {
     var targets: UnsafeMutablePointer<Float> { get }
     /// Valid after `run`.
     var featureGradient: UnsafeMutablePointer<Float> { get }
+    /// Valid after `run`: each sample's unweighted squared error summed over outputs, and each output's
+    /// unweighted squared error summed over the batch (they drive the adaptive mip and channel balance).
+    var sampleError: UnsafeMutablePointer<Float> { get }
+    var outputError: [Double] { get }
     func run(parameters: [Float], outputWeights: [Float], parameterGradient: inout [Float]) throws -> Double
 }
 
@@ -37,14 +41,17 @@ final class AccelerateMLP: MLPBackend {
     let features: UnsafeMutablePointer<Float>
     let targets: UnsafeMutablePointer<Float>
     let featureGradient: UnsafeMutablePointer<Float>
+    let sampleError: UnsafeMutablePointer<Float>
+    private(set) var outputError: [Double] = []
 
     init(shape: NetworkShape, batch: Int) {
         self.shape = shape; self.batch = batch
         features = .allocate(capacity: batch * shape.features); features.initialize(repeating: 0, count: batch * shape.features)
         targets = .allocate(capacity: batch * shape.outputs); targets.initialize(repeating: 0, count: batch * shape.outputs)
         featureGradient = .allocate(capacity: batch * shape.features); featureGradient.initialize(repeating: 0, count: batch * shape.features)
+        sampleError = .allocate(capacity: batch); sampleError.initialize(repeating: 0, count: batch)
     }
-    deinit { features.deallocate(); targets.deallocate(); featureGradient.deallocate() }
+    deinit { features.deallocate(); targets.deallocate(); featureGradient.deallocate(); sampleError.deallocate() }
 
     func run(parameters p: [Float], outputWeights: [Float], parameterGradient g: inout [Float]) throws -> Double {
         let B = batch, s = shape
@@ -61,15 +68,20 @@ final class AccelerateMLP: MLPBackend {
         var loss = 0.0
         var dy = [Float](repeating: 0, count: B * s.outputs)
         let invB = 1 / Float(B)
+        var perOutput = [Double](repeating: 0, count: s.outputs)
         for r in 0..<B {
-            var rowLoss: Float = 0
+            var rowLoss: Float = 0, rowError: Float = 0
             for o in 0..<s.outputs {
                 let i = r * s.outputs + o, e = y[i] - targets[i]
                 rowLoss += outputWeights[o] * e * e
+                rowError += e * e
+                perOutput[o] += Double(e * e)
                 dy[i] = 2 * outputWeights[o] * e * invB
             }
             loss += Double(rowLoss)
+            sampleError[r] = rowError
         }
+        outputError = perOutput
         // Backward.
         accumulate(&g, at: s.weightOffset(2), transposedProduct(a2, dy, rows: B, left: s.hidden, right: s.outputs))
         accumulate(&g, at: s.biasOffset(2), columnSums(dy, rows: B, columns: s.outputs))

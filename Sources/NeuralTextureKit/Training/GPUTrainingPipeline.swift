@@ -19,12 +19,13 @@ final class GPUTrainingPipeline {
     let network: GraphMLP
     private let device: MTLDevice
     private let queue: MTLCommandQueue
-    private let prepare, gather, scatter, adamLatents, adamParameters: MTLComputePipelineState
+    private let prepare, gather, scatter, adamLatents, adamParameters, accumulate: MTLComputePipelineState
     let latents, latentM, latentV, latentGradient, stamps: MTLBuffer
     let rangeLo, rangeScale: MTLBuffer
     private let grids, mipCDF, texels, texelOffsets, cornerCells, cornerWeights: MTLBuffer
     let master: MTLBuffer
     private let parameterM, parameterV, isWeight, lossRing: MTLBuffer
+    private let sampleMips, mipError, mipCount, outputErrorSum: MTLBuffer
     private var base = StepConstants()
     private var last: MTLCommandBuffer?
     private static let ringSize = 256
@@ -58,7 +59,7 @@ final class GPUTrainingPipeline {
         }
         prepare = try pipeline("ntex_prepare_parameters"); gather = try pipeline("ntex_gather")
         scatter = try pipeline("ntex_scatter"); adamLatents = try pipeline("ntex_adam_latents")
-        adamParameters = try pipeline("ntex_adam_parameters")
+        adamParameters = try pipeline("ntex_adam_parameters"); accumulate = try pipeline("ntex_accumulate_errors")
 
         func buffer(bytes: Int) throws -> MTLBuffer {
             guard let b = dev.makeBuffer(length: max(bytes, 16), options: .storageModeShared) else { throw GPUTrainingError.allocation }
@@ -89,6 +90,9 @@ final class GPUTrainingPipeline {
         for l in 0..<3 { for i in s.shape.weightOffset(l)..<s.shape.biasOffset(l) { mask[i] = 1 } }
         isWeight = try buffer(mask)
         lossRing = try buffer(bytes: Self.ringSize * 4)
+        sampleMips = try buffer(bytes: s.batch * 4)
+        mipError = try buffer(bytes: s.mipCDF.count * 4); mipCount = try buffer(bytes: s.mipCDF.count * 4)
+        outputErrorSum = try buffer(bytes: s.shape.outputs * 4)
         s.outputWeights.withUnsafeBytes { network.weightBuffer.contents().copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
 
         base.batch = UInt32(s.batch); base.features = UInt32(s.shape.features); base.outputs = UInt32(s.shape.outputs)
@@ -126,12 +130,14 @@ final class GPUTrainingPipeline {
 
         dispatch(prepare, parameters, [master, isWeight, network.parameterBuffer])
         dispatch(gather, batch, [latents, rangeLo, rangeScale, grids, mipCDF, texels, texelOffsets,
-                                 network.featureBuffer, network.targetBuffer, cornerCells, cornerWeights])
+                                 network.featureBuffer, network.targetBuffer, cornerCells, cornerWeights, sampleMips])
         network.encode(to: commandBuffer)
         if let blit = commandBuffer.makeBlitCommandEncoder() {
             blit.copy(from: network.lossBuffer, sourceOffset: 0, to: lossRing, destinationOffset: (step % Self.ringSize) * 4, size: 4)
             blit.endEncoding()
         }
+        dispatch(accumulate, max(batch, Int(k.outputs)), [network.sampleErrorBuffer, sampleMips, network.outputErrorBuffer,
+                                                         mipError, mipCount, outputErrorSum])
         dispatch(scatter, batch * 8, [network.featureGradientBuffer, cornerCells, cornerWeights, latentGradient, stamps])
         dispatch(adamLatents, Int(k.cellCount), [latents, latentM, latentV, latentGradient, stamps])
         dispatch(adamParameters, parameters, [master, parameterM, parameterV, network.parameterGradientBuffer])
@@ -147,6 +153,24 @@ final class GPUTrainingPipeline {
     /// Mean weighted squared error of `step`'s batch (call after `waitIdle`).
     func loss(of step: Int) -> Double {
         Double(lossRing.contents().assumingMemoryBound(to: Float.self)[step % Self.ringSize]) / Double(base.batch)
+    }
+
+    /// Error sums since the last call (call after `waitIdle`): per mip (unweighted squared error, samples)
+    /// and per output. Clears the accumulators.
+    func takeErrorStatistics() -> (mipError: [Double], mipCount: [Int], outputError: [Double]) {
+        let mips = Int(base.mips), outputs = Int(base.outputs)
+        let e = mipError.contents().assumingMemoryBound(to: Float.self), c = mipCount.contents().assumingMemoryBound(to: UInt32.self)
+        let o = outputErrorSum.contents().assumingMemoryBound(to: Float.self)
+        let result = ((0..<mips).map { Double(e[$0]) }, (0..<mips).map { Int(c[$0]) }, (0..<outputs).map { Double(o[$0]) })
+        memset(mipError.contents(), 0, mipError.length); memset(mipCount.contents(), 0, mipCount.length)
+        memset(outputErrorSum.contents(), 0, outputErrorSum.length)
+        return result
+    }
+
+    /// Replaces the mip draw distribution and the per-output loss weights (call after `waitIdle`).
+    func setBalance(mipCDF cdf: [Float], outputWeights: [Float]) {
+        cdf.withUnsafeBytes { mipCDF.contents().copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
+        outputWeights.withUnsafeBytes { network.weightBuffer.contents().copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
     }
 
     func parameters() -> [Float] {

@@ -59,6 +59,29 @@ enum LaunchOptions {
                 studio.finishImport(.init(folder: url, sources: sources), name: url.lastPathComponent)
             }
         }
+        // Several material folders (separated by ";") for the batch queue, optionally all queued for training.
+        for folder in (d.string(forKey: "NTSQueueFolders") ?? "").split(separator: ";").map(String.init) where !folder.isEmpty {
+            let url = URL(filePath: (folder as NSString).expandingTildeInPath)
+            if let sources = try? ChannelDetection.scan(folder: url) {
+                studio.finishImport(.init(folder: url, sources: sources), name: url.lastPathComponent)
+            }
+        }
+        if let folder = d.string(forKey: "NTSImportFolder") {
+            studio.beginImport(folder: URL(filePath: (folder as NSString).expandingTildeInPath))
+        }
+        if d.bool(forKey: "NTSTrainAll") {
+            Task { @MainActor in
+                while studio.documents.contains(where: { $0.target == nil && $0.state == .loading }) { try? await Task.sleep(for: .milliseconds(100)) }
+                if let backend = d.string(forKey: "NTSBackend").flatMap(TrainingBackend.init(rawValue:)) {
+                    for doc in studio.documents { studio.setBackend(doc, backend) }
+                }
+                if let length = d.string(forKey: "NTSLength").flatMap(TrainingLength.init(rawValue:)) {
+                    for doc in studio.documents { studio.setLength(doc, length) }
+                }
+                for doc in studio.documents where doc.isDemo { doc.model = nil }
+                studio.trainAll()
+            }
+        }
         if let mode = d.string(forKey: "NTSViewMode").flatMap(ViewMode.init(rawValue:)) { studio.viewMode = mode }
         if let role = d.string(forKey: "NTSChannel").flatMap(ChannelRole.init(rawValue:)) { studio.channel = role }
         if d.object(forKey: "NTSInspector") != nil { studio.showInspector = d.bool(forKey: "NTSInspector") }

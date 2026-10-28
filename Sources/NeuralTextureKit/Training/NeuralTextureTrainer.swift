@@ -45,7 +45,15 @@ public final class NeuralTextureTrainer {
     private let cellCount: Int
     private var parameters: [Float]
     private var parameterM: [Float], parameterV: [Float]
-    private let outputWeights: [Float]
+    /// Per-output loss weights in use: the user's role weights times the adaptive channel balance.
+    private var outputWeights: [Float]
+    private let userOutputWeights: [Float]
+    /// Mip draw probabilities before the adaptive balance (texels^mipBalance, at least 2% each).
+    private let baseMipProbabilities: [Double]
+    /// Error sums since the last balance update.
+    private var mipErrorSum: [Double], mipSampleCount: [Int], outputErrorSum: [Double]
+    private let sampleMips: UnsafeMutablePointer<Int32>
+    static let balanceInterval = 50
     /// The CPU path's network backend; nil when the whole step runs on the GPU.
     private let backend: MLPBackend?
     private let gpu: GPUTrainingPipeline?
@@ -92,6 +100,9 @@ public final class NeuralTextureTrainer {
         var cdf = p.map { acc += $0 / total; return Float(acc) }
         cdf[cdf.count - 1] = 1
         mipCDFStorage = Self.allocate(cdf)
+        baseMipProbabilities = p.map { $0 / total }
+        mipErrorSum = [Double](repeating: 0, count: mips.count); mipSampleCount = [Int](repeating: 0, count: mips.count)
+        outputErrorSum = [Double](repeating: 0, count: target.outputs)
 
         var cursor = 0
         var table: [(Int, Int)] = []
@@ -116,6 +127,7 @@ public final class NeuralTextureTrainer {
         parameters = params
         parameterM = [Float](repeating: 0, count: params.count); parameterV = parameterM
         outputWeights = target.layout.entries.flatMap { e in Array(repeating: settings.weight(for: e.role), count: e.components) }
+        userOutputWeights = outputWeights
         var offsets: [Int] = [], flat: [Float] = []
         for level in mips { offsets.append(flat.count); flat += level.texels }
         targetOffsets = Self.allocate(offsets)
@@ -139,6 +151,7 @@ public final class NeuralTextureTrainer {
             targetStorage = Self.allocate(repeating: 0, 1)
             cornerCells = Self.allocate(repeating: 0, 1); cornerWeights = Self.allocate(repeating: 0, 1)
             bucketRecords = Self.allocate(repeating: 0, 1); cellStamp = Self.allocate(repeating: -1, 1)
+            sampleMips = Self.allocate(repeating: 0, 1)
         } else {
             gpu = nil; backend = AccelerateMLP(shape: shape, batch: settings.batch); ownsLatents = true
             latentStorage = Self.allocate(initialLatents)
@@ -150,6 +163,7 @@ public final class NeuralTextureTrainer {
             cornerWeights = Self.allocate(repeating: 0, settings.batch * 8)
             bucketRecords = Self.allocate(repeating: 0, settings.batch * 8)
             cellStamp = Self.allocate(repeating: -1, cursor)
+            sampleMips = Self.allocate(repeating: 0, settings.batch)
         }
     }
 
@@ -157,7 +171,7 @@ public final class NeuralTextureTrainer {
         if ownsLatents { for p in [latentStorage, rangeLo, rangeScale] { p.deallocate() } }
         for p in [latentM, latentV, latentGradient, targetStorage, mipCDFStorage, cornerWeights] { p.deallocate() }
         for p in [targetOffsets, gridFirst, gridExtent] { p.deallocate() }
-        for p in [cornerCells, bucketRecords, cellStamp] { p.deallocate() }
+        for p in [cornerCells, bucketRecords, cellStamp, sampleMips] { p.deallocate() }
     }
 
     private static func allocate<T>(_ values: [T]) -> UnsafeMutablePointer<T> {
@@ -206,6 +220,14 @@ public final class NeuralTextureTrainer {
         let cosine = 0.5 * (1 + cos(Float.pi * progress))
         let t = Float(step + 1)
         let corr1 = 1 - pow(Adam.beta1, t), corr2 = 1 - pow(Adam.beta2, t)
+        if step > 0, step % Self.balanceInterval == 0, settings.balanceExponent > 0 {
+            if let gpu {
+                try gpu.waitIdle()
+                let stats = gpu.takeErrorStatistics()
+                mipErrorSum = stats.mipError; mipSampleCount = stats.mipCount; outputErrorSum = stats.outputError
+            }
+            updateBalance()
+        }
         if let gpu {
             if refreshRanges { try gpu.waitIdle(); updateRanges() }
             gpu.encodeStep(step, quantized: quantized, latentRate: settings.latentRate * cosine,
@@ -221,6 +243,11 @@ public final class NeuralTextureTrainer {
         }
         var gradient = [Float](repeating: 0, count: shape.parameterCount)
         let loss = try backend.run(parameters: effective, outputWeights: outputWeights, parameterGradient: &gradient)
+        for s in 0..<settings.batch {
+            let m = Int(sampleMips[s])
+            mipErrorSum[m] += Double(backend.sampleError[s]); mipSampleCount[m] += 1
+        }
+        for (o, e) in backend.outputError.enumerated() { outputErrorSum[o] += e }
         let netRate = settings.networkRate * cosine
         for i in 0..<parameters.count {
             Adam.update(&parameters[i], gradient[i], &parameterM[i], &parameterV[i], rate: netRate, corr1: corr1, corr2: corr2)
@@ -243,6 +270,7 @@ public final class NeuralTextureTrainer {
         let lo = UncheckedSendable(rangeLo), scale = UncheckedSendable(rangeScale)
         let lat = UncheckedSendable(latentStorage)
         let cellOut = UncheckedSendable(cornerCells), weightOut = UncheckedSendable(cornerWeights)
+        let mipOut = UncheckedSendable(sampleMips)
         DispatchQueue.concurrentPerform(iterations: Self.chunks) { chunk in
             var rng = SplitMix64(seed: seed &* 0x9E37_79B9_7F4A_7C15 &+ (step << 20) &+ UInt64(chunk))
             let begin = B * chunk / Self.chunks, end = B * (chunk + 1) / Self.chunks
@@ -250,6 +278,7 @@ public final class NeuralTextureTrainer {
                 let r = rng.uniform()
                 var mip = 0
                 while mip + 1 < mipCount && r >= cdf.value[mip] { mip += 1 }
+                mipOut.value[s] = Int32(mip)
                 let extent = size >> mip
                 let x = rng.below(extent), y = rng.below(extent)
                 let u = (Float(x) + 0.5) / Float(extent), v = (Float(y) + 0.5) / Float(extent)
@@ -328,6 +357,52 @@ public final class NeuralTextureTrainer {
                 for c in 0..<8 { M.value[i + c] = m[c]; V.value[i + c] = v[c]; L.value[i + c] = x[c]; G.value[i + c] = 0 }
             }
         }
+    }
+
+    /// Adaptive balance: scales each mip's draw probability and each channel's loss weight by
+    /// (its error since the last update / the average)^γ, clamped to [0.5, 3]. Hard channels and coarse
+    /// mips get more of the optimiser's attention, so their errors move toward the others'.
+    private func updateBalance() {
+        defer {
+            for i in mipErrorSum.indices { mipErrorSum[i] = 0; mipSampleCount[i] = 0 }
+            for i in outputErrorSum.indices { outputErrorSum[i] = 0 }
+        }
+        let gamma = Double(settings.balanceExponent), outputs = target.outputs
+        func factor(_ ratio: Double) -> Double { min(max(pow(max(ratio, 1e-9), gamma), 0.5), 3) }
+
+        var probabilities = baseMipProbabilities
+        if mipSampleCount.allSatisfy({ $0 > 0 }) {
+            let mse = mipSampleCount.indices.map { mipErrorSum[$0] / Double(mipSampleCount[$0] * outputs) }
+            let average = zip(baseMipProbabilities, mse).reduce(0) { $0 + $1.0 * $1.1 }
+            if average > 0 {
+                probabilities = zip(baseMipProbabilities, mse).map { $0 * factor($1 / average) }
+                let sum = probabilities.reduce(0, +)
+                probabilities = probabilities.map { max($0 / sum, 0.02) }
+            }
+        }
+        let total = probabilities.reduce(0, +)
+        var acc = 0.0
+        var cdf = probabilities.map { acc += $0 / total; return Float(acc) }
+        cdf[cdf.count - 1] = 1
+        for (i, v) in cdf.enumerated() { mipCDFStorage[i] = v }
+
+        let samples = Double(mipSampleCount.reduce(0, +))
+        var weights = userOutputWeights
+        if samples > 0 {
+            let entries = target.layout.entries
+            let roleMSE = entries.map { e in (0..<e.components).reduce(0) { $0 + outputErrorSum[e.firstOutput + $1] } / (Double(e.components) * samples) }
+            let average = roleMSE.reduce(0, +) / Double(roleMSE.count)
+            if average > 0 {
+                for (e, mse) in zip(entries, roleMSE) {
+                    for c in 0..<e.components { weights[e.firstOutput + c] *= Float(factor(mse / average)) }
+                }
+                // Keep the loss scale: the weights sum to the user's.
+                let scale = userOutputWeights.reduce(0, +) / max(weights.reduce(0, +), 1e-12)
+                weights = weights.map { $0 * scale }
+            }
+        }
+        outputWeights = weights
+        gpu?.setBalance(mipCDF: cdf, outputWeights: weights)
     }
 
     /// Per-grid, per-channel latent ranges used for quantization.
