@@ -1,0 +1,12 @@
+{
+  "name": "com.neuraltexturestudio.ntex",
+  "version": "0.1.0",
+  "displayName": "NTEX Neural Textures",
+  "description": "Imports .ntex neural texture files (Neural Texture Studio, format 1.x) as ordinary Texture2D assets, one per channel, and provides an HLSL sample-time decoder.",
+  "unity": "6000.0",
+  "author": {
+    "name": "Neural Texture Studio contributors"
+  },
+  "license": "MIT",
+  "keywords": ["ntex", "neural texture", "texture compression", "importer"]
+}

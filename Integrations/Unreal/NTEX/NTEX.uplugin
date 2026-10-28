@@ -1,0 +1,29 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.1.0",
+	"FriendlyName": "NTEX Neural Textures",
+	"Description": "Imports .ntex neural texture files (Neural Texture Studio, format 1.x) as one UTexture2D per channel, and provides NTEX.ush for sample-time decoding in custom shaders.",
+	"Category": "Rendering",
+	"CreatedBy": "Neural Texture Studio contributors",
+	"CanContainContent": true,
+	"IsBetaVersion": true,
+	"Installed": false,
+	"Modules": [
+		{
+			"Name": "NTEXShaders",
+			"Type": "Runtime",
+			"LoadingPhase": "PostConfigInit"
+		},
+		{
+			"Name": "NTEX",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		},
+		{
+			"Name": "NTEXEditor",
+			"Type": "Editor",
+			"LoadingPhase": "Default"
+		}
+	]
+}
