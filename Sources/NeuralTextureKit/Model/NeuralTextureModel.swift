@@ -98,6 +98,41 @@ public struct NeuralTextureModel: Sendable {
     /// Bits per texel of mip 0 for the whole material (all channels), counting the full trained chain.
     public var bitsPerTexel: Double { Double(payloadBytes * 8) / Double(size * size) }
 
+    /// True when every grid has its mip's own extent, as `.ntex` 1.x requires (false for a model
+    /// trained with mip-pair sharing until `materializingSharedGrids()`).
+    public var hasPerMipGrids: Bool {
+        grids.enumerated().allSatisfy { m, pair in
+            zip(pair, [aDivisor, bDivisor]).allSatisfy { $0.cells == Self.cells(size: size, mip: m, divisor: $1) }
+        }
+    }
+
+    /// The model with every shared (larger than its mip's extent) grid box-filtered down to the mip's
+    /// own extent and requantized, so it can be stored as `.ntex` 1.x. This approximates the shared
+    /// decode: the network was trained on the finer grid.
+    public func materializingSharedGrids() -> NeuralTextureModel {
+        var out = self
+        for m in grids.indices {
+            for (kind, divisor) in [aDivisor, bDivisor].enumerated() {
+                let g = grids[m][kind], cells = Self.cells(size: size, mip: m, divisor: divisor)
+                guard g.cells != cells, g.cells % cells == 0 else { continue }
+                let f = g.cells / cells
+                var values = [Float](repeating: 0, count: cells * cells * 8)
+                for y in 0..<cells { for x in 0..<cells { for c in 0..<8 {
+                    var sum: Float = 0
+                    for dy in 0..<f { for dx in 0..<f { sum += g.value(cell: (y * f + dy) * g.cells + x * f + dx, channel: c) } }
+                    values[(y * cells + x) * 8 + c] = sum / Float(f * f)
+                } } }
+                var lo = [Float](repeating: .greatestFiniteMagnitude, count: 8), scale = [Float](repeating: 0, count: 8)
+                var hi = [Float](repeating: -.greatestFiniteMagnitude, count: 8)
+                for (i, v) in values.enumerated() { lo[i % 8] = min(lo[i % 8], v); hi[i % 8] = max(hi[i % 8], v) }
+                for c in 0..<8 { scale[c] = max(hi[c] - lo[c], 1e-8) }
+                let codes = values.enumerated().map { i, v in Quantizer.code(v, lo: lo[i % 8], scale: scale[i % 8]) }
+                out.grids[m][kind] = LatentGrid(cells: cells, scale: scale, offset: lo, codes: codes)
+            }
+        }
+        return out
+    }
+
     // MARK: Decoding
 
     /// Fills `out[0..<featureCount]` for one texel.

@@ -45,6 +45,13 @@ public struct TrainingSettings: Codable, Sendable, Hashable {
     public var balanceExponent: Float { adaptiveBalance ?? 0.5 }
     /// Loss weight per role (default 1).
     public var roleWeights: [ChannelRole: Float] = [:]
+    /// Prototype, off by default (nil): mip pairs share latent grids, as in Vaidyanathan et al. 2023,
+    /// so mip 2k + 1 samples mip 2k's grids (twice the latent density for the odd mips, no grids of
+    /// their own). CPU backend only. The trained model decodes in memory, but `.ntex` 1.x stores one
+    /// grid pair per mip at that mip's own extent: `NeuralTextureModel.materializingSharedGrids()`
+    /// box-filters the shared grids into that layout (an approximation) before writing.
+    public var mipPairSharing: Bool?
+    public var sharesMipPairs: Bool { mipPairSharing ?? false }
     public var backend: TrainingBackend = .automatic
 
     public init() {}

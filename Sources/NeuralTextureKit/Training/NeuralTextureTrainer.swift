@@ -92,6 +92,9 @@ public final class NeuralTextureTrainer {
         guard target.outputs > 0 else { throw TrainingError.invalidTarget("it has no channels") }
         guard target.texels.allSatisfy(\.isFinite) else { throw TrainingError.invalidTarget("it contains non-finite values") }
         guard settings.steps > 0, settings.batch > 0 else { throw TrainingError.invalidTarget("steps and batch must be positive") }
+        guard !(settings.sharesMipPairs && settings.backend.resolved == .gpu) else {
+            throw TrainingError.invalidTarget("mip-pair grid sharing is a CPU-backend prototype")
+        }
         self.settings = settings
         self.target = target
         mips = target.mipChain()
@@ -114,7 +117,9 @@ public final class NeuralTextureTrainer {
         var table: [(Int, Int)] = []
         let (aDiv, bDiv) = settings.density.divisors
         for m in 0..<mips.count {
-            for divisor in [aDiv, bDiv] {
+            for (kind, divisor) in [aDiv, bDiv].enumerated() {
+                // Mip-pair sharing: an odd mip samples the grids of the even mip below it.
+                if settings.sharesMipPairs && m % 2 == 1 { table.append(table[(m - 1) * 2 + kind]); continue }
                 let cells = NeuralTextureModel.cells(size: target.size, mip: m, divisor: divisor)
                 table.append((cursor, cells)); cursor += cells * cells
             }

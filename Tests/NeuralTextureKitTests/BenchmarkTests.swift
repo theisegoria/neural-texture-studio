@@ -47,4 +47,28 @@ struct BenchmarkTests {
             print(line(codec.name, export.report, export.model.bitsPerTexel) + " seconds=\(Int(Date().timeIntervalSince(start)))")
         }
     }
+
+    /// Mip-pair grid sharing (opt-in prototype) against the default, PSNR per mip.
+    @Test func mipPairSharingPerMip() throws {
+        let target = try Self.wornPanels()
+        func line(_ name: String, _ model: NeuralTextureModel, bytes: Int) -> String {
+            let r = QualityReport.measure(model: model, against: target)
+            let mips = (0..<r.mips.count).map { String(format: "%.2f", r.meanPSNR(mip: $0)) }.joined(separator: " ")
+            return "BENCH share \(name) bits/texel=\(String(format: "%.2f", Double(bytes * 8) / Double(target.size * target.size))) psnr-per-mip=[\(mips)]"
+        }
+        for share in [false, true] {
+            var settings = TrainingSettings()
+            settings.backend = .cpu; settings.batch = 8192; settings.seed = 1
+            settings.steps = Int(ProcessInfo.processInfo.environment["NTEX_BENCH_STEPS"] ?? "") ?? 1500
+            settings.mipPairSharing = share ? true : nil
+            let model = try NeuralTextureTrainer(target: target, settings: settings).train()
+            // A shared model stores only the even mips' grids (in a format that could express it).
+            let oddGridBytes = share ? model.grids.enumerated().filter { $0.offset % 2 == 1 }.reduce(0) { $0 + $1.element.reduce(0) { $0 + $1.codes.count + 64 } } : 0
+            print(line(share ? "shared" : "default", model, bytes: model.payloadBytes - oddGridBytes))
+            if share {
+                let stored = model.materializingSharedGrids()
+                print(line("shared-materialized-ntex", stored, bytes: stored.payloadBytes))
+            }
+        }
+    }
 }

@@ -60,4 +60,29 @@ import Testing
         for r in 0..<rows { for c in 0..<width { sums[c] += z[r * width + c] } }
         #expect(columnSums(z, rows: rows, columns: width) == sums)
     }
+
+    /// Mip-pair sharing (opt-in prototype): odd mips sample the even mip's grids; materializing them
+    /// gives a valid .ntex 1.x model; the GPU backend refuses it; old settings JSON still decodes.
+    @Test func mipPairSharingPrototype() throws {
+        let target = syntheticMaterial(size: 64)
+        var settings = cpuSettings(steps: 120, seed: 2)
+        settings.mipPairSharing = true
+        let shared = try NeuralTextureTrainer(target: target, settings: settings).train()
+        #expect(shared.grids[1][0].cells == shared.grids[0][0].cells && shared.grids[1][0].codes == shared.grids[0][0].codes)
+        #expect(!shared.hasPerMipGrids)
+        let stored = shared.materializingSharedGrids()
+        #expect(stored.hasPerMipGrids && stored.grids[1][0].cells == shared.grids[0][0].cells / 2)
+        #expect(try NTEXFormat.decode(NTEXFormat.encode(stored)).hasPerMipGrids)
+        let finite = shared.decodeMip(1).allSatisfy { $0.isFinite }
+        #expect(finite)
+
+        var gpu = settings; gpu.backend = .gpu
+        #expect(throws: TrainingError.self) { _ = try NeuralTextureTrainer(target: target, settings: gpu) }
+
+        let old = try JSONEncoder().encode(TrainingSettings())
+        var json = try JSONSerialization.jsonObject(with: old) as! [String: Any]
+        json.removeValue(forKey: "mipPairSharing")
+        let decoded = try JSONDecoder().decode(TrainingSettings.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(!decoded.sharesMipPairs)
+    }
 }
