@@ -192,6 +192,36 @@ public struct ChannelSource: Codable, Sendable, Hashable, Identifiable {
         }
     }
 
+    /// Turns per-component (packed) editing on or off. Turning it on for a map with a scalar whole-map
+    /// role moves that role to R, so a packed map that detection took for a single scalar (an ORM file
+    /// guessed as ambient occlusion, say) can be split without first setting it to Unused. Turning it off
+    /// drops the component roles, restoring a lone R role as the whole-map role.
+    public static func setPerComponent(_ on: Bool, source: URL, in sources: inout [ChannelSource]) {
+        guard let i = sources.firstIndex(where: { $0.url == source }) else { return }
+        if on {
+            var comps = sources[i].components ?? Array(repeating: .unused, count: 4)
+            if let role = sources[i].role, role.components == 1 {
+                comps[0] = ComponentAssignment(role)
+                sources[i].role = nil
+            }
+            sources[i].components = comps
+        } else {
+            if let comps = sources[i].components, sources[i].role == nil, let r = comps[0].role, !comps[0].invert,
+               comps.dropFirst().allSatisfy({ $0.role == nil }) {
+                sources[i].role = r
+            }
+            sources[i].components = nil
+        }
+    }
+
+    /// True when the per-component toggle should be offered: while editing is on, for unassigned maps,
+    /// maps with a scalar whole-map role (possibly a packed map detection missed) and colour maps with alpha.
+    public var canSplitComponents: Bool {
+        if components != nil { return true }
+        guard let role else { return true }
+        return role.components == 1 || (hasAlpha && role.components < 4)
+    }
+
     /// Sets the invert flag of one component.
     public static func setInvert(_ invert: Bool, source: URL, component: Int, in sources: inout [ChannelSource]) {
         guard let i = sources.firstIndex(where: { $0.url == source }), (0..<4).contains(component) else { return }

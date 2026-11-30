@@ -97,7 +97,7 @@ enum LitTextures {
         if let t = try await texture("ambientOcclusion", .raw) { m.ambientOcclusion = .init(texture: t) }
         // Texture only: with a white colour multiplier RealityKit lit the whole surface as white emission.
         if let t = try await texture("emissive", .color) { m.emissiveColor = .init(texture: t) }
-        // No opacity role exists yet; picked up automatically if one is added under this name.
+        // Opacity (an opacity map or a base colour's alpha) is a grey linear image; RealityKit reads its red channel.
         if let t = try await texture("opacity", .raw) { m.blending = .transparent(opacity: .init(scale: 1, texture: t)) }
         return m
     }

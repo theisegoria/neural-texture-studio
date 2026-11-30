@@ -64,22 +64,14 @@ struct SourceRolesEditor: View {
             if source.components != nil {
                 ComponentRoleRows(source: source, assign: { assign($0, $1) }, setInvert: setInvert)
             }
-            if canSplit {
-                Toggle(source.hasAlpha && source.role != nil ? "Use alpha / channels separately" : "Packed map (one role per channel)",
+            if source.canSplitComponents {
+                Toggle(source.hasAlpha && (source.role?.components ?? 0) > 1 ? "Use alpha / channels separately" : "Packed map (one role per channel)",
                        isOn: Binding(get: { source.components != nil }, set: { setPerComponent($0) }))
                     .font(.caption)
             }
         }
     }
 
-    /// The per-component toggle shows while editing is on, or when there is a free component to use.
-    /// Offered for packed maps, maps with alpha and unassigned maps; an ordinary single-role map (a grey
-    /// roughness map, say) does not show the toggle. Set the role to Unused to split a map detection missed.
-    private var canSplit: Bool {
-        if source.components != nil { return true }
-        if source.role == nil { return true }
-        return source.hasAlpha && source.role!.components < 4
-    }
 }
 
 /// R, G, B, A rows: a scalar role and an invert toggle each. Components the whole-map role reads

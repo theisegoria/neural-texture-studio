@@ -72,13 +72,14 @@ struct TrainingSection: View {
                 TextField("Budget", value: $budgetMiB, format: .number.precision(.fractionLength(0...3)))
                     .multilineTextAlignment(.trailing)
                     .labelsHidden()
+                    .accessibilityLabel("Size budget in mebibytes")
                     .onSubmit(applyBudget)
-                Text("MB").foregroundStyle(.secondary)
+                Text("MiB").foregroundStyle(.secondary).accessibilityHidden(true)
                 Button("Apply", action: applyBudget)
                     .buttonStyle(.glass)
             }
         }
-        .help("Picks the largest latent density and hidden width whose payload fits the budget (1 MB = 1,048,576 bytes).")
+        .help("Picks the largest latent density and hidden width whose payload fits the budget (1 MiB = 1,048,576 bytes).")
         if let fitMessage {
             Text(fitMessage).font(.caption).foregroundStyle(.secondary)
         }

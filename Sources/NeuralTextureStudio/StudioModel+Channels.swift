@@ -16,12 +16,16 @@ extension StudioModel {
         if doc.sources.first(where: { $0.url == source })?.components?[component].role != nil { resetAfterChannelChange(doc) }
     }
 
-    /// Turns per-component (packed) editing on or off for a source; off drops its component roles.
+    /// Turns per-component (packed) editing on or off for a source (see `ChannelSource.setPerComponent`).
     func setPerComponent(_ doc: MaterialDocument, source: URL, _ on: Bool) {
         guard let i = doc.sources.firstIndex(where: { $0.url == source }) else { return }
-        let hadRoles = doc.sources[i].isPacked
-        doc.sources[i].components = on ? (doc.sources[i].components ?? Array(repeating: .unused, count: 4)) : nil
-        if hadRoles && !on { resetAfterChannelChange(doc) }
+        let before = doc.sources[i]
+        ChannelSource.setPerComponent(on, source: source, in: &doc.sources)
+        // Only a change to the claimed roles invalidates the trained model.
+        func signature(_ s: ChannelSource) -> [String] { s.claims.map { "\($0.role.rawValue)@\($0.component ?? -1)" } }
+        if signature(doc.sources[i]) != signature(before) {
+            resetAfterChannelChange(doc)
+        }
     }
 
     /// Mirrors StudioModel's private reset: drop the trained model and measurements, then reload.
