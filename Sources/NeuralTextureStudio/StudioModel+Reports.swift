@@ -21,6 +21,7 @@ extension StudioModel {
         let csv = url.deletingPathExtension().appendingPathExtension("csv")
         do {
             try BatchReport.write(libraryRecords(), html: url, csv: csv)
+            sounds.play(.exportComplete)
         } catch {
             errorMessage = "Couldn't write the report: \(error.localizedDescription)"
         }

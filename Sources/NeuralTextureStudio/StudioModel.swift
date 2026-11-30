@@ -36,6 +36,9 @@ final class MaterialDocument: Identifiable {
     var pendingSettings: TrainingSettings?
     /// Bumps whenever `decoded` changes so image caches refresh.
     var decodeGeneration = 0
+    /// Block-latent (.ntexbc) export in flight: its fraction done, and the last result's one-line summary.
+    var blockExportProgress: Double?
+    var blockExportSummary: String?
 
     init(name: String, folder: URL?, sources: [ChannelSource]) {
         self.name = name; self.folder = folder; self.sources = sources
@@ -82,8 +85,16 @@ final class StopFlag: Sendable {
 final class StudioModel {
     var documents: [MaterialDocument] = []
     var selection: MaterialDocument.ID?
-    var errorMessage: String?
+    var errorMessage: String? {
+        didSet { if errorMessage != nil, errorMessage != oldValue { sounds.play(.error) } }
+    }
     var pendingImport: PendingImport?
+    /// Interface sounds (see AppSounds); silent in previews, tests and scripted captures.
+    @ObservationIgnored let sounds: AppSounds
+    /// True while more than one material trains in a row: the run ends with one queueComplete cue.
+    @ObservationIgnored private var batchActive = false
+
+    init(sounds: AppSounds = .live()) { self.sounds = sounds }
     var viewMode: ViewMode = .sideBySide
     var channel: ChannelRole = .albedo
     var mip = 0
@@ -92,6 +103,7 @@ final class StudioModel {
     var trainingID: MaterialDocument.ID?
     var queue: [MaterialDocument.ID] = []
     private var stopFlag: StopFlag?
+    private var blockExportFlag: StopFlag?
 
     // Project (see ProjectSession.swift).
     var projectURL: URL?
@@ -150,6 +162,7 @@ final class StudioModel {
         let doc = MaterialDocument(name: name, folder: pending.folder, sources: pending.sources)
         add(doc)
         load(doc)
+        sounds.play(.import)
     }
 
     func addDemo() {
@@ -294,10 +307,12 @@ final class StudioModel {
         if doc.size > 0 { doc.settings.steps = doc.length.steps(size: doc.size, batch: doc.settings.batch) }
     }
 
-    func startTraining(_ doc: MaterialDocument? = nil) {
+    /// Starts training (or queues it behind the running one). `announce` plays the trainingStarted cue;
+    /// materials the queue starts one after another stay quiet.
+    func startTraining(_ doc: MaterialDocument? = nil, announce: Bool = true) {
         guard let doc = doc ?? current else { return }
         if isTraining {
-            if trainingID != doc.id, !queue.contains(doc.id) { queue.append(doc.id); doc.state = .queued }
+            if trainingID != doc.id, !queue.contains(doc.id) { queue.append(doc.id); doc.state = .queued; batchActive = true }
             return
         }
         guard let target = doc.target else { errorMessage = "The material is still loading."; return }
@@ -306,6 +321,7 @@ final class StudioModel {
         stopFlag = flag
         trainingID = doc.id
         doc.state = .training
+        if announce { sounds.play(.trainingStarted) }
         doc.history = []
         doc.progress = nil
         doc.model = nil
@@ -368,12 +384,21 @@ final class StudioModel {
         trainingID = nil
         stopFlag = nil
         decode(doc)
+        if let cue = Self.completionCue(queueEmpty: queue.isEmpty, batchActive: batchActive) { sounds.play(cue); batchActive = false }
         startNextQueued()
+    }
+
+    /// The cue when a material finishes: none while the queue continues, queueComplete once at the end
+    /// of a batch, trainingComplete for a single material.
+    nonisolated static func completionCue(queueEmpty: Bool, batchActive: Bool) -> UICue? {
+        guard queueEmpty else { return nil }
+        return batchActive ? .queueComplete : .trainingComplete
     }
 
     func stopTraining() {
         stopFlag?.stop()
         queue.removeAll()
+        batchActive = false
         for doc in documents where doc.state == .queued { doc.state = doc.model == nil ? .ready : .trained }
     }
 
@@ -382,13 +407,14 @@ final class StudioModel {
         for doc in documents where doc.model == nil && doc.target != nil && doc.id != trainingID && !queue.contains(doc.id) {
             queue.append(doc.id); doc.state = .queued
         }
-        if !isTraining { startNextQueued() }
+        if queue.count + (isTraining ? 1 : 0) > 1 { batchActive = true }
+        if !isTraining, !queue.isEmpty { sounds.play(.trainingStarted); startNextQueued() }
     }
 
     private func startNextQueued() {
         while let next = queue.first {
             queue.removeFirst()
-            if let doc = documents.first(where: { $0.id == next }) { startTraining(doc); return }
+            if let doc = documents.first(where: { $0.id == next }) { startTraining(doc, announce: false); return }
         }
     }
 
@@ -396,11 +422,49 @@ final class StudioModel {
 
     func exportModel(_ doc: MaterialDocument, to url: URL) {
         guard let model = doc.model else { return }
-        do { try NTEXFormat.write(model, to: url); doc.modelURL = url } catch { errorMessage = error.localizedDescription }
+        do { try NTEXFormat.write(model, to: url); doc.modelURL = url; sounds.play(.exportComplete) }
+        catch { errorMessage = error.localizedDescription }
     }
 
+    /// Fits and writes a block-latent `.ntexbc` (latent textures plus a one-hidden-layer decoder) off the
+    /// main actor, with progress on the document. The fit runs on the CPU and is deterministic.
+    func exportBlockLatents(_ doc: MaterialDocument, codec: LatentCodec, to url: URL) {
+        guard let model = doc.model, let target = doc.target, doc.blockExportProgress == nil else { return }
+        var settings = BlockLatentSettings()
+        settings.codec = codec
+        let flag = StopFlag()
+        blockExportFlag = flag
+        doc.blockExportProgress = 0
+        doc.blockExportSummary = nil
+        Task.detached(priority: .userInitiated) {
+            do {
+                let export = try BlockLatentExporter.export(model, target: target, settings: settings) { fraction in
+                    Task { @MainActor in if doc.blockExportProgress != nil { doc.blockExportProgress = fraction } }
+                    return !flag.isSet
+                }
+                try BlockLatentFormat.write(export.model, to: url)
+                let summary = String(format: "%@ · %.1f bits per texel · %.1f dB", codec.title, export.model.bitsPerTexel, export.report.meanPSNR())
+                await MainActor.run {
+                    doc.blockExportProgress = nil
+                    doc.blockExportSummary = summary
+                    self.blockExportFlag = nil
+                    self.sounds.play(.exportComplete)
+                }
+            } catch {
+                await MainActor.run {
+                    doc.blockExportProgress = nil
+                    self.blockExportFlag = nil
+                    if case TrainingError.cancelled = error { return }
+                    self.errorMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    func cancelBlockExport() { blockExportFlag?.stop() }
+
     func exportDecoder(to folder: URL) {
-        do { try ReferenceDecoder.export(to: folder); NSWorkspace.shared.activateFileViewerSelecting([folder]) }
+        do { try ReferenceDecoder.export(to: folder); sounds.play(.exportComplete); NSWorkspace.shared.activateFileViewerSelecting([folder]) }
         catch { errorMessage = error.localizedDescription }
     }
 
@@ -415,7 +479,7 @@ final class StudioModel {
                                               to: folder.appending(path: "\(model.name)_\(role.rawValue).png"),
                                               bitDepth: role == .height ? 16 : 8, channels: role.components == 1 ? 1 : 3)
                 }
-                await MainActor.run { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
+                await MainActor.run { self.sounds.play(.exportComplete); NSWorkspace.shared.activateFileViewerSelecting([folder]) }
             } catch { await MainActor.run { self.errorMessage = error.localizedDescription } }
         }
     }

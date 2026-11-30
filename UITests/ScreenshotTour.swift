@@ -12,7 +12,7 @@ final class ScreenshotTour: XCTestCase {
 
     private func launch(_ arguments: [String]) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = arguments + ["-NTSAppearance", appearance, "-NTSReopenLastSession", "NO",
+        app.launchArguments = arguments + ["-NTSAppearance", appearance, "-NTSRecording", "YES", "-NTSReopenLastSession", "NO",
                                            "-NSQuitAlwaysKeepsWindows", "NO", "-AppleLanguages", "(en)"]
         app.launch()
         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 15))

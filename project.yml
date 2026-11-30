@@ -44,6 +44,10 @@ targets:
       - path: Resources/NeuralTextureStudio.icon
         type: file
         buildPhase: resources
+      # Interface sound cues (<cue>.caf), bundled as the "Sounds" folder; AppSounds tolerates missing files.
+      - path: Resources/Sounds
+        type: folder
+        buildPhase: resources
     dependencies:
       - package: NeuralTextureStudio
         product: NeuralTextureKit
