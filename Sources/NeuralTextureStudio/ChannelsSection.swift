@@ -53,7 +53,7 @@ struct SourceRolesEditor: View {
                         Text(packed)
                             .font(.caption2.weight(.semibold))
                             .padding(.horizontal, 6).padding(.vertical, 2)
-                            .glassEffect(.regular.tint(.accentColor.opacity(0.25)), in: .capsule)
+                            .glassEffect(.regular.tint(Palette.accent.opacity(0.25)), in: .capsule)
                     }
                 }
             }

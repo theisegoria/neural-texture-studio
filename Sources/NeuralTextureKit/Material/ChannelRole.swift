@@ -129,6 +129,9 @@ public struct ChannelSource: Codable, Sendable, Hashable, Identifiable {
     public var hasAlpha: Bool = false
     /// The packed layout the file name matched, for display ("ORM", "Mask Map", ...).
     public var packedLayoutName: String?
+    /// Whether R, G and B differ (checked at scan time for maps given a scalar role); nil when unknown.
+    /// A scalar map with distinct channels may be a packed map that name detection missed.
+    public var hasDistinctChannels: Bool?
     public var id: URL { url }
 
     public init(url: URL, role: ChannelRole?, flipGreen: Bool = false, components: [ComponentAssignment]? = nil,
@@ -146,6 +149,7 @@ public struct ChannelSource: Codable, Sendable, Hashable, Identifiable {
         components = try c.decodeIfPresent([ComponentAssignment].self, forKey: .components).map { Self.padded($0) }
         hasAlpha = try c.decodeIfPresent(Bool.self, forKey: .hasAlpha) ?? false
         packedLayoutName = try c.decodeIfPresent(String.self, forKey: .packedLayoutName)
+        hasDistinctChannels = try c.decodeIfPresent(Bool.self, forKey: .hasDistinctChannels)
     }
 
     static func padded(_ c: [ComponentAssignment]) -> [ComponentAssignment] {
@@ -215,11 +219,12 @@ public struct ChannelSource: Codable, Sendable, Hashable, Identifiable {
     }
 
     /// True when the per-component toggle should be offered: while editing is on, for unassigned maps,
-    /// maps with a scalar whole-map role (possibly a packed map detection missed) and colour maps with alpha.
+    /// maps with a scalar whole-map role whose R, G and B differ (or are not known to match: possibly a
+    /// packed map detection missed), and colour maps with alpha. A grey roughness map does not offer it.
     public var canSplitComponents: Bool {
         if components != nil { return true }
         guard let role else { return true }
-        return role.components == 1 || (hasAlpha && role.components < 4)
+        return (role.components == 1 && hasDistinctChannels != false) || (hasAlpha && role.components < 4)
     }
 
     /// Sets the invert flag of one component.
@@ -384,11 +389,13 @@ public enum ChannelDetection {
             .filter { imageExtensions.contains($0.pathExtension.lowercased()) }
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
         return assignRoles(files: files, hasAlpha: { TextureImage.hasAlphaChannel($0) },
-                           varyingAlpha: { TextureImage.hasVaryingAlpha($0) })
+                           varyingAlpha: { TextureImage.hasVaryingAlpha($0) },
+                           distinctChannels: { TextureImage.hasDistinctColourChannels($0) })
     }
 
     /// The role assignment behind `scan`, with alpha probes injectable for tests.
-    static func assignRoles(files: [URL], hasAlpha: (URL) -> Bool, varyingAlpha: (URL) -> Bool) -> [ChannelSource] {
+    static func assignRoles(files: [URL], hasAlpha: (URL) -> Bool, varyingAlpha: (URL) -> Bool,
+                            distinctChannels: (URL) -> Bool? = { _ in nil }) -> [ChannelSource] {
         var taken = Set<ChannelRole>()
         var sources = files.map { url -> ChannelSource in
             let name = url.lastPathComponent
@@ -400,6 +407,7 @@ public enum ChannelDetection {
             if let r = role { if taken.contains(r) { role = nil } else { taken.insert(r) } }
             return ChannelSource(url: url, role: role, flipGreen: role == .normal && looksDirectX(name), hasAlpha: alpha)
         }
+        for i in sources.indices where sources[i].role?.components == 1 { sources[i].hasDistinctChannels = distinctChannels(sources[i].url) }
         for i in sources.indices where sources[i].components != nil {
             for k in 0..<4 {
                 guard let r = sources[i].components![k].role else { continue }

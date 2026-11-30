@@ -11,6 +11,7 @@ struct NeuralTextureStudioApp: App {
         Window("Neural Texture Studio", id: "main") {
             ContentView()
                 .environment(studio)
+                .tint(Palette.accent)
                 .frame(minWidth: 1100, minHeight: 720)
         }
         // Fits a 1440 x 900 screen with room for the menu bar and Dock.
@@ -18,7 +19,7 @@ struct NeuralTextureStudioApp: App {
         .commands { StudioCommands(studio: studio) }
 
         Settings {
-            SettingsView()
+            SettingsView().tint(Palette.accent)
         }
     }
 }

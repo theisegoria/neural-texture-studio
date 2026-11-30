@@ -51,4 +51,32 @@ import Testing
         ChannelSource.assign(.opacity, to: url, component: 3, in: &sources)
         #expect(sources[0].roles == [.albedo, .opacity])
     }
+
+    @Test func greyScalarMapsDoNotOfferTheToggle() {
+        var grey = ChannelSource(url: url, role: .roughness)
+        grey.hasDistinctChannels = false
+        #expect(!grey.canSplitComponents)
+        grey.hasDistinctChannels = true
+        #expect(grey.canSplitComponents)
+    }
+
+    /// The scan's channel check on real files: the sample's grey maps match, a packed RGB map differs.
+    @Test func distinctChannelsAreDetectedFromFiles() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "Toggle-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let n = 32
+        var packed = [Float](repeating: 1, count: n * n * 4), grey = packed
+        for i in 0..<n * n {
+            packed[i * 4] = Float(i % n) / Float(n); packed[i * 4 + 1] = Float(i / n) / Float(n); packed[i * 4 + 2] = 0.2
+            for c in 0..<3 { grey[i * 4 + c] = Float(i % n) / Float(n) }
+        }
+        let packedURL = folder.appending(path: "Rock_Roughness.png"), greyURL = folder.appending(path: "Rock_AO.png")
+        try TextureImage.writePNG(rgba: packed, width: n, height: n, to: packedURL, bitDepth: 8, channels: 3)
+        try TextureImage.writePNG(rgba: grey, width: n, height: n, to: greyURL, bitDepth: 8, channels: 3)
+        #expect(TextureImage.hasDistinctColourChannels(packedURL))
+        #expect(!TextureImage.hasDistinctColourChannels(greyURL))
+        let sources = try ChannelDetection.scan(folder: folder)
+        #expect(sources.first { $0.url.lastPathComponent == "Rock_Roughness.png" }?.canSplitComponents == true)
+        #expect(sources.first { $0.url.lastPathComponent == "Rock_AO.png" }?.canSplitComponents == false)
+    }
 }

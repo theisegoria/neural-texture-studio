@@ -252,9 +252,9 @@ struct PSNRChart: View {
 
     private var caption: String {
         switch mode {
-        case .mean: "PSNR, mip 0 (decoded snapshot)"
-        case .perChannel: "PSNR per channel, mip 0"
-        case .selected: "\(selectedRole.title) PSNR, mip 0"
+        case .mean: "PSNR · mip 0"
+        case .perChannel: "PSNR per channel · mip 0"
+        case .selected: "\(selectedRole.title) PSNR · mip 0"
         }
     }
 
