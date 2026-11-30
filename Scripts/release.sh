@@ -36,6 +36,7 @@ cp Sources/NeuralTextureKit/Resources/Decoder/* "$STAGE/Reference Decoder/"
 ditto Integrations "$STAGE/Engine Integrations"
 ditto Sources/NeuralTextureStudio/Resources/WornPanels "$STAGE/Samples/WornPanels"
 cp LICENSE "$STAGE/LICENSE.txt"
+cp NOTICE "$STAGE/NOTICE.txt"
 ln -s /Applications "$STAGE/Applications"
 
 for target in "$STAGE/Neural Texture Studio.app" "$STAGE/Command Line Tool/neural-texture"; do
