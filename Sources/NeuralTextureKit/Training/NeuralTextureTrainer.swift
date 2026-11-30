@@ -68,10 +68,16 @@ public final class NeuralTextureTrainer {
     /// Per-sample corner cells (`batch * 8`, A corners then B) and their bilinear weights.
     private let cornerCells: UnsafeMutablePointer<Int32>, cornerWeights: UnsafeMutablePointer<Float>
     private let bucketRecords: UnsafeMutablePointer<Int32>
+    /// Per (chunk, partition) record counts, then write cursors, for the parallel bucketing.
+    private let bucketHistogram: UnsafeMutablePointer<Int>
     private let cellStamp: UnsafeMutablePointer<Int32>
     private let latentCount: Int
     private static let chunks = 16
     private static let partitions = 16
+    /// Record chunks of the parallel bucketing (any count gives the same buckets).
+    static let bucketChunks = 16
+    /// Tests only: bucket the scatter records with the serial reference instead of the parallel sort.
+    var serialBucketing = false
 
     public var totalSteps: Int { settings.steps }
     public var backendName: String {
@@ -151,6 +157,7 @@ public final class NeuralTextureTrainer {
             targetStorage = Self.allocate(repeating: 0, 1)
             cornerCells = Self.allocate(repeating: 0, 1); cornerWeights = Self.allocate(repeating: 0, 1)
             bucketRecords = Self.allocate(repeating: 0, 1); cellStamp = Self.allocate(repeating: -1, 1)
+            bucketHistogram = Self.allocate(repeating: 0, 1)
             sampleMips = Self.allocate(repeating: 0, 1)
         } else {
             gpu = nil; backend = AccelerateMLP(shape: shape, batch: settings.batch); ownsLatents = true
@@ -162,6 +169,7 @@ public final class NeuralTextureTrainer {
             cornerCells = Self.allocate(repeating: 0, settings.batch * 8)
             cornerWeights = Self.allocate(repeating: 0, settings.batch * 8)
             bucketRecords = Self.allocate(repeating: 0, settings.batch * 8)
+            bucketHistogram = Self.allocate(repeating: 0, Self.bucketChunks * Self.partitions)
             cellStamp = Self.allocate(repeating: -1, cursor)
             sampleMips = Self.allocate(repeating: 0, settings.batch)
         }
@@ -172,6 +180,7 @@ public final class NeuralTextureTrainer {
         for p in [latentM, latentV, latentGradient, targetStorage, mipCDFStorage, cornerWeights] { p.deallocate() }
         for p in [targetOffsets, gridFirst, gridExtent] { p.deallocate() }
         for p in [cornerCells, bucketRecords, cellStamp, sampleMips] { p.deallocate() }
+        bucketHistogram.deallocate()
     }
 
     private static func allocate<T>(_ values: [T]) -> UnsafeMutablePointer<T> {
@@ -296,10 +305,12 @@ public final class NeuralTextureTrainer {
                         let base = lat.value + cell * 8
                         var value = SIMD8<Float>(base[0], base[1], base[2], base[3], base[4], base[5], base[6], base[7])
                         if quantized {
-                            let l = SIMD8<Float>(UnsafeBufferPointer(start: lo.value + g * 8, count: 8))
-                            let sc = SIMD8<Float>(UnsafeBufferPointer(start: scale.value + g * 8, count: 8))
-                            let code = ((value - l) / sc * 255).rounded(.toNearestOrAwayFromZero).clamped(lowerBound: SIMD8(repeating: 0), upperBound: SIMD8(repeating: 255))
-                            value = code * (1 / 255) * sc + l
+                            // Lane by lane: the generic SIMD clamp did not inline and dominated this loop.
+                            let l = lo.value + g * 8, sc = scale.value + g * 8
+                            for c in 0..<8 {
+                                let code = min(max(((value[c] - l[c]) / sc[c] * 255).rounded(.toNearestOrAwayFromZero), 0), 255)
+                                value[c] = code * (1 / 255) * sc[c] + l[c]
+                            }
                         }
                         acc += w * value
                     }
@@ -312,21 +323,64 @@ public final class NeuralTextureTrainer {
         }
     }
 
+    /// Buckets record indices `0..<records` by partition `cell * partitions / totalCells`, stable (record
+    /// order inside each bucket). Writes the bucket bounds (`partitions + 1` entries) to `bounds`.
+    /// Serial reference for `bucketRecordsParallel`.
+    static func bucketRecordsSerial(cells: UnsafePointer<Int32>, records: Int, totalCells: Int, partitions P: Int,
+                                    into out: UnsafeMutablePointer<Int32>, bounds: inout [Int]) {
+        bounds = [Int](repeating: 0, count: P + 1)
+        for r in 0..<records { bounds[Int(cells[r]) * P / totalCells + 1] += 1 }
+        for p in 0..<P { bounds[p + 1] += bounds[p] }
+        var cursor = bounds
+        for r in 0..<records {
+            let p = Int(cells[r]) * P / totalCells
+            out[cursor[p]] = Int32(r); cursor[p] += 1
+        }
+    }
+
+    /// The same stable bucketing as `bucketRecordsSerial`, as a parallel counting sort: each of `chunks`
+    /// contiguous record ranges counts its partitions, a prefix sum in (partition, chunk) order gives each
+    /// chunk its write cursor per bucket, and the chunks then write their records in order. Every record
+    /// lands exactly where the serial pass puts it, whatever the chunk count or scheduling.
+    static func bucketRecordsParallel(cells: UnsafePointer<Int32>, records: Int, totalCells: Int, partitions P: Int,
+                                      chunks C: Int, histogram: UnsafeMutablePointer<Int>,
+                                      into out: UnsafeMutablePointer<Int32>, bounds: inout [Int]) {
+        let cellsIn = UncheckedSendable(cells), hist = UncheckedSendable(histogram), dst = UncheckedSendable(out)
+        DispatchQueue.concurrentPerform(iterations: C) { c in
+            let h = hist.value + c * P
+            h.update(repeating: 0, count: P)
+            for r in records * c / C..<records * (c + 1) / C { h[Int(cellsIn.value[r]) * P / totalCells] += 1 }
+        }
+        bounds = [Int](repeating: 0, count: P + 1)
+        var running = 0
+        for p in 0..<P {
+            bounds[p] = running
+            for c in 0..<C { let n = histogram[c * P + p]; histogram[c * P + p] = running; running += n }
+        }
+        bounds[P] = running
+        DispatchQueue.concurrentPerform(iterations: C) { c in
+            let cursor = hist.value + c * P
+            for r in records * c / C..<records * (c + 1) / C {
+                let p = Int(cellsIn.value[r]) * P / totalCells
+                dst.value[cursor[p]] = Int32(r); cursor[p] += 1
+            }
+        }
+    }
+
     /// Scatters the feature gradient into the touched cells and updates them with Adam. Cells are split
     /// into fixed partitions; each partition replays the batch's records in order, so the result does
     /// not depend on scheduling.
     private func scatterAndUpdateLatents(rate: Float, corr1: Float, corr2: Float) {
-        let B = settings.batch, F = shape.features
-        let totalCells = cellCount
+        let F = shape.features
         let P = Self.partitions
-        // Bucket record indices by partition (stable order), as counts then a prefix sum.
-        var counts = [Int](repeating: 0, count: P + 1)
-        for r in 0..<B * 8 { counts[Int(cornerCells[r]) * P / totalCells + 1] += 1 }
-        for p in 0..<P { counts[p + 1] += counts[p] }
-        var cursor = counts
-        for r in 0..<B * 8 {
-            let p = Int(cornerCells[r]) * P / totalCells
-            bucketRecords[cursor[p]] = Int32(r); cursor[p] += 1
+        // Bucket record indices by partition (stable order).
+        var counts: [Int] = []
+        if serialBucketing {
+            Self.bucketRecordsSerial(cells: cornerCells, records: settings.batch * 8, totalCells: cellCount, partitions: P,
+                                     into: bucketRecords, bounds: &counts)
+        } else {
+            Self.bucketRecordsParallel(cells: cornerCells, records: settings.batch * 8, totalCells: cellCount, partitions: P,
+                                       chunks: Self.bucketChunks, histogram: bucketHistogram, into: bucketRecords, bounds: &counts)
         }
         let stamp = Int32(truncatingIfNeeded: step)
         let dx = UncheckedSendable(backend!.featureGradient)
