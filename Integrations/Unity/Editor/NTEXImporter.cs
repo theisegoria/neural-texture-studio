@@ -1,4 +1,4 @@
-// NTEXImporter.cs: ScriptedImporter for .ntex neural textures (format 1.x). MIT licence.
+// NTEXImporter.cs: ScriptedImporter for .ntex neural textures (format 1.x). Apache License 2.0.
 // Decodes every texel on import (CPU, all cores) into one ordinary Texture2D per channel, with the
 // full mip chain, so materials use them like any other texture.
 using System;

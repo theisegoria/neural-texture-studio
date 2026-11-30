@@ -1,4 +1,4 @@
-// NTEXDecodeCore.h: engine-independent part of the .ntex importer. MIT licence.
+// NTEXDecodeCore.h: engine-independent part of the .ntex importer. Apache License 2.0.
 // Turns a parsed ntex_model into per-channel mip chains of 8/16-bit texels. It has no Unreal
 // dependency so Integrations/test-vectors/unreal_helper_check.cpp can build and test it with clang.
 //

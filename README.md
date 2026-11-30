@@ -47,10 +47,12 @@ The app opens with the demo material, already trained, so you can compare at onc
 <p align="center"><img src="docs/images/04-training.png" width="900" alt="Training the demo material with live loss and PSNR charts and the wipe comparison"></p>
 <p align="center"><img src="docs/images/05-lit-preview.png" width="900" alt="The lit preview: source and neural spheres side by side"></p>
 
-## Install
-Open the DMG and drag the app to Applications. The `neural-texture` tool is in the DMG's *Command Line Tool* folder;
-copy the tool and the bundle next to it into a folder on your `PATH`. If a build isn't notarized, right-click the app
-and choose **Open** the first time.
+## Download
+Get the DMG from [Releases](https://github.com/theisegoria/neural-texture-studio/releases/latest), open it and drag
+Neural Texture Studio to Applications. The `neural-texture` tool is in the DMG's *Command Line Tool* folder; copy the
+tool and the bundle next to it into a folder on your `PATH`. Requires macOS 27 on Apple silicon. Release builds are
+signed with a Developer ID but not notarized: the first time, right-click the app in Applications and choose
+**Open**, then **Open** again.
 
 ## Preparing a material
 Put one material's maps in a folder. File names are matched to roles: `BaseColor`, `Albedo` or `Diffuse`; `Normal`
@@ -155,4 +157,4 @@ The project is generated from `project.yml` with [XcodeGen](https://github.com/y
 `xcodegen generate` after you add files.
 
 ## Licence
-MIT. See [LICENSE](LICENSE).
+Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Releases before 1 December 2026 were MIT.

@@ -1,5 +1,5 @@
 /*
- * ntex_decoder.h: reference decoder for .ntex neural textures (format 1.x). MIT licence.
+ * ntex_decoder.h: reference decoder for .ntex neural textures (format 1.x). Apache License 2.0.
  * Single-file C99 library: no allocation, no dependencies beyond libc.
  *
  * In ONE C or C++ file:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ntex_reference.py: a plain-Python .ntex 1.x decoder (standard library only), MIT licence.
+"""ntex_reference.py: a plain-Python .ntex 1.x decoder (standard library only), Apache License 2.0.
 
 It is a readable port of ntex_decoder.h for checking other ports, not for production use.
 

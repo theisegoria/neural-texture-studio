@@ -1,4 +1,4 @@
-// ntex_decode.metal: reference GPU decoder for .ntex neural textures (format 1.x). MIT licence.
+// ntex_decode.metal: reference GPU decoder for .ntex neural textures (format 1.x). Apache License 2.0.
 //
 // Bind the .ntex file bytes unchanged as a device buffer, plus an NTEXGPUParams constant block
 // (fill it with ntex_gpu_params_make() from ntex_decoder.h, or NeuralTextureKit's GPUDecoder).

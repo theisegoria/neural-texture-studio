@@ -1,4 +1,4 @@
-// ntex.gdshaderinc: sample-time decoder for .ntex neural textures (format 1.x), MIT licence.
+// ntex.gdshaderinc: sample-time decoder for .ntex neural textures (format 1.x), Apache License 2.0.
 // Godot 4 shading-language port of ntex_decoder.h / ntex_decode.metal from Neural Texture Studio.
 // The normative description is NTEX_FORMAT.md.
 //

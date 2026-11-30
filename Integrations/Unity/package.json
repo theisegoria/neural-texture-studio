@@ -7,6 +7,6 @@
   "author": {
     "name": "Neural Texture Studio contributors"
   },
-  "license": "MIT",
+  "license": "Apache-2.0",
   "keywords": ["ntex", "neural texture", "texture compression", "importer"]
 }

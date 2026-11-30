@@ -1,4 +1,4 @@
-// NTEXAsset.cs: the main object of an imported .ntex file. MIT licence.
+// NTEXAsset.cs: the main object of an imported .ntex file. Apache License 2.0.
 using System;
 using UnityEngine;
 

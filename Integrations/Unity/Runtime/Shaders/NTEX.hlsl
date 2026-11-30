@@ -1,4 +1,4 @@
-// NTEX.hlsl: sample-time decoder for .ntex neural textures (format 1.x), MIT licence.
+// NTEX.hlsl: sample-time decoder for .ntex neural textures (format 1.x), Apache License 2.0.
 // HLSL port of ntex_decoder.h / ntex_decode.metal from Neural Texture Studio. The normative
 // description is NTEX_FORMAT.md.
 //

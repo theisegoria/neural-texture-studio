@@ -1,6 +1,6 @@
 /*
  * gen_vectors.c: writes vectors.json, reference decodes of a .ntex file made with the shipped C
- * decoder (Sources/NeuralTextureKit/Resources/Decoder/ntex_decoder.h). MIT licence.
+ * decoder (Sources/NeuralTextureKit/Resources/Decoder/ntex_decoder.h). Apache License 2.0.
  *
  *   clang -std=c99 -O2 -I ../../Sources/NeuralTextureKit/Resources/Decoder gen_vectors.c -lm -o gen_vectors
  *   ./gen_vectors ../../Sources/NeuralTextureStudio/Resources/WornPanels.ntex WornPanels.ntex > vectors.json

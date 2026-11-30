@@ -1,4 +1,4 @@
-// NTEXModel.cs: pure C# parser and CPU decoder for .ntex neural textures (format 1.x). MIT licence.
+// NTEXModel.cs: pure C# parser and CPU decoder for .ntex neural textures (format 1.x). Apache License 2.0.
 // A port of ntex_decoder.h from Neural Texture Studio; NTEX_FORMAT.md is the normative description.
 // No UnityEngine dependency, so it also runs in plain .NET.
 using System;

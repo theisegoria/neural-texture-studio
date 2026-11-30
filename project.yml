@@ -62,7 +62,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.developer-tools
-        NSHumanReadableCopyright: Copyright © 2026 Benjamin Haire. MIT licence.
+        NSHumanReadableCopyright: Copyright © 2026 Benjamin Haire. Apache License 2.0.
         NSHighResolutionCapable: true
         CFBundleDocumentTypes:
           - CFBundleTypeName: Neural Texture Studio Project

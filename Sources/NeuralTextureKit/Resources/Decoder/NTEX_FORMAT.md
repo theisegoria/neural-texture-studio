@@ -7,7 +7,7 @@ grids plus one small multilayer perceptron (MLP) shared by all channels. Any tex
 decoded on its own, so the format suits both sample-time decoding in shaders and decode-on-load.
 
 This document is the normative description. `ntex_decoder.h` (C99) and `ntex_decode.metal` are
-reference implementations, and both are MIT-licensed.
+reference implementations, and both are licensed under the Apache License 2.0.
 
 ## Conventions
 

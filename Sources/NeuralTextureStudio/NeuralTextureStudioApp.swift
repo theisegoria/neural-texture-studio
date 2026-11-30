@@ -81,7 +81,7 @@ enum About {
         let body: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]
         credits.append(NSAttributedString(string: "Random-access neural compression for PBR material sets, trained on Apple silicon.\n\n", attributes: body))
         credits.append(NSAttributedString(string: "Based on Random-Access Neural Compression of Material Textures (Vaidyanathan, Salvi, Wronski, Akenine-Möller, Ebelin & Lefohn, SIGGRAPH 2023).\n\n", attributes: body))
-        credits.append(NSAttributedString(string: "MIT licence.", attributes: body))
+        credits.append(NSAttributedString(string: "Apache License 2.0.", attributes: body))
         NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
         NSApp.activate()
     }

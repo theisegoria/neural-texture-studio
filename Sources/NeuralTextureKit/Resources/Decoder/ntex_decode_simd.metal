@@ -1,4 +1,4 @@
-// ntex_decode_simd.metal: SIMD-group decoder for .ntex neural textures (format 1.x). MIT licence.
+// ntex_decode_simd.metal: SIMD-group decoder for .ntex neural textures (format 1.x). Apache License 2.0.
 // Requires Metal 4 (MSL 4.0+, macOS 26 / iOS 26 or later) and includes ntex_decode.metal.
 //
 // One SIMD group decodes 32 texels at once: each lane builds its texel's 25 features, then the three

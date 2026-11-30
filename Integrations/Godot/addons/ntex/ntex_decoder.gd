@@ -1,6 +1,6 @@
 @tool
 extends RefCounted
-## Parser and CPU decoder for .ntex neural textures (format 1.x), MIT licence.
+## Parser and CPU decoder for .ntex neural textures (format 1.x), Apache License 2.0.
 ## A GDScript port of ntex_decoder.h from Neural Texture Studio; NTEX_FORMAT.md is the normative
 ## description. GDScript computes in 64-bit floats, so results differ from the float32 reference
 ## decoders by float rounding only.
