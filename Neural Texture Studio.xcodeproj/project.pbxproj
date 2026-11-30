@@ -69,13 +69,13 @@
 		A6267AFC0297D515020AA688 /* WornPanels */ = {isa = PBXFileReference; lastKnownFileType = folder; name = WornPanels; path = Sources/NeuralTextureStudio/Resources/WornPanels; sourceTree = SOURCE_ROOT; };
 		A81B1D66B17CDD75E9ABF5BD /* AppSounds.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSounds.swift; sourceTree = "<group>"; };
 		A86E1AC7C9D42F321FC8D5E4 /* ScreenshotTour.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotTour.swift; sourceTree = "<group>"; };
-		FD0D436E7C7B742532DFB02F /* Neural Texture Studio */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "Neural Texture Studio"; path = .; sourceTree = SOURCE_ROOT; };
 		CE92886F0AA7BE76F92F332C /* NeuralTextureStudio.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = NeuralTextureStudio.icon; sourceTree = "<group>"; };
 		DB3AC6D9FFD75E24081DEEB7 /* DesignTokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignTokens.swift; sourceTree = "<group>"; };
 		DC6E2CC8936B671D66FDA8B7 /* Sounds */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Sounds; path = Resources/Sounds; sourceTree = SOURCE_ROOT; };
 		DEEA6640B4D06EE2B722090E /* Sidebar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sidebar.swift; sourceTree = "<group>"; };
 		E69EFC285787DE058834219D /* StudioModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioModel.swift; sourceTree = "<group>"; };
 		E962B8FC84103FC01462A680 /* Workspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Workspace.swift; sourceTree = "<group>"; };
+		FD0D436E7C7B742532DFB02F /* Neural Texture Studio */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "Neural Texture Studio"; path = .; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
