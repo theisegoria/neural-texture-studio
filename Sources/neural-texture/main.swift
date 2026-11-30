@@ -29,11 +29,16 @@ USAGE
                                              underestimate final quality; combine with --max-bytes as a cap)
         --compare                            also measure BC and ASTC 4x4 baselines
         --report report.json                 write the metrics as JSON
+        --bc-latents bc5|rgba8               also write <output>.ntexbc: latents as (block-compressed) textures
+                                             with a one-hidden-layer inline decoder (see NTEXBC_FORMAT.md)
+        --bc-steps N --bc-hidden N           export fit length (default 3000) and decoder width (default 64)
   neural-texture batch <folder>... -o <output folder> [train options] [--report-html r.html] [--report-csv r.csv]
       Trains every material folder in turn; the report options (which imply --compare) write a library report.
   neural-texture report <receipt.json>... [--report-html r.html] [--report-csv r.csv]
       Builds a library report from JSON receipts (default report.html and report.csv).
-  neural-texture inspect <model.ntex> [--material <folder>]
+  neural-texture export-bc <model.ntex> <material folder> [-o model.ntexbc] [--bc-latents bc5|rgba8] [--bc-steps N] [--bc-hidden N]
+      Converts a trained model into a block-latent .ntexbc (fits the decoder to the compressed latents).
+  neural-texture inspect <model.ntex|model.ntexbc> [--material <folder>]
       Prints the model's layout and size; with --material, its error against the source.
   neural-texture decode <model.ntex> <output folder> [--mip N]
       Decodes every channel of one mip to PNG.
@@ -99,6 +104,7 @@ struct TrainOptions {
     var weights: [ChannelRole: Float] = [:]
     var maxBytes: Int?
     var minPSNR: Double?
+    var blockLatents: BlockLatentSettings?
 
     @MainActor static func parse() throws -> TrainOptions {
         var o = TrainOptions()
@@ -123,6 +129,7 @@ struct TrainOptions {
         o.maxSize = option("--max-size").flatMap(Int.init)
         o.compare = flag("--compare")
         o.report = option("--report").map(url)
+        o.blockLatents = try blockLatentSettings(required: false)
         for pair in options("--role") {
             let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
             guard parts.count == 2, let role = ChannelRole(rawValue: parts[1]) else {
@@ -219,9 +226,38 @@ func train(folder: URL, output: URL, _ o: TrainOptions) throws -> MaterialRecord
         try encoder.encode(receipt).write(to: path)
         print("Wrote \(path.path)")
     }
+    if let bc = o.blockLatents {
+        try exportBlockLatents(model, target: target, settings: bc, to: output.deletingPathExtension().appendingPathExtension(BlockLatentFormat.fileExtension))
+    }
     let record = MaterialRecord(model: model, report: report, baselines: baselines, trainingSeconds: seconds, backend: trainer.backendName, steps: trainer.step)
     if o.compare { let v = record.verdict; print("  verdict: \(v.verdict.title) (\(v.reason))") }
     return record
+}
+
+/// --bc-latents / --bc-steps / --bc-hidden; nil when no codec is given and none is required.
+@MainActor func blockLatentSettings(required: Bool) throws -> BlockLatentSettings? {
+    let codecName = option("--bc-latents")
+    let steps = option("--bc-steps").flatMap(Int.init), hidden = option("--bc-hidden").flatMap(Int.init)
+    guard codecName != nil || required else { return nil }
+    var s = BlockLatentSettings()
+    if let codecName {
+        guard let codec = LatentCodec(name: codecName) else { throw Failure(message: "unknown latent codec \(codecName) (bc5, rgba8)") }
+        s.codec = codec
+    }
+    if let steps { s.steps = steps }
+    if let hidden { guard (1...64).contains(hidden) else { throw Failure(message: "--bc-hidden must be 1 to 64") }; s.hiddenWidth = hidden }
+    return s
+}
+
+/// Fits and writes a .ntexbc next to (or instead of) the .ntex, printing its size and quality.
+func exportBlockLatents(_ model: NeuralTextureModel, target: MaterialTarget, settings: BlockLatentSettings, to output: URL) throws {
+    print("Fitting block latents (\(settings.codec.title), hidden \(settings.hiddenWidth), \(settings.steps) steps x \(settings.batch))")
+    let started = Date()
+    let export = try BlockLatentExporter.export(model, target: target, settings: settings)
+    try BlockLatentFormat.write(export.model, to: output)
+    print("Wrote \(output.path) (\(format(bytes: export.model.payloadBytes)), \(fixed(export.model.bitsPerTexel)) bits per texel) in \(fixed(Date().timeIntervalSince(started), 1)) s")
+    printReport(export.report, mips: 4)
+    print("  mean mip-0 PSNR \(fixed(export.report.meanPSNR(), 2)) dB")
 }
 
 /// Applies --max-bytes / --min-psnr to the settings.
@@ -298,9 +334,29 @@ do {
             throw Failure(message: "\(path) is not a training receipt")
         }
         try writeReport(records, html: html, csv: csv)
+    case "export-bc":
+        let output = option("-o").map(url)
+        let settings = try blockLatentSettings(required: true)!
+        guard args.count >= 2 else { throw Failure(message: "export-bc needs a .ntex file and its material folder") }
+        let source = url(args[0])
+        let model = try NTEXFormat.read(source)
+        let target = try loadMaterial(url(args[1]), TrainOptions(maxSize: model.size))
+        try exportBlockLatents(model, target: target, settings: settings,
+                               to: output ?? source.deletingPathExtension().appendingPathExtension(BlockLatentFormat.fileExtension))
     case "inspect":
         let material = option("--material")
-        guard let path = args.first else { throw Failure(message: "inspect needs a .ntex file") }
+        guard let path = args.first else { throw Failure(message: "inspect needs a .ntex or .ntexbc file") }
+        if url(path).pathExtension.lowercased() == BlockLatentFormat.fileExtension {
+            let model = try BlockLatentFormat.read(url(path))
+            print("\(model.name): \(model.size)x\(model.size), \(model.mips) mips, \(model.codec.title) latents (\(model.levels.count) textures), divisors \(model.aDivisor)/\(model.bDivisor), one hidden layer of \(model.hiddenWidth)")
+            print("Channels: " + model.layout.entries.map { "\($0.role.rawValue)[\($0.firstOutput)..<\($0.firstOutput + $0.components)]" }.joined(separator: " "))
+            print("Payload \(format(bytes: model.payloadBytes)), \(fixed(model.bitsPerTexel)) bits per texel")
+            if let material {
+                let target = try loadMaterial(url(material), TrainOptions(maxSize: model.size))
+                printReport(QualityReport.measure(decoded: model.decodeChain(), against: target.mipChain()))
+            }
+            break
+        }
         let model = try NTEXFormat.read(url(path))
         print("\(model.name): \(model.size)x\(model.size), \(model.mips) mips, divisors \(model.aDivisor)/\(model.bDivisor), hidden \(model.hiddenWidth)")
         print("Channels: " + model.layout.entries.map { "\($0.role.rawValue)[\($0.firstOutput)..<\($0.firstOutput + $0.components)]" }.joined(separator: " "))

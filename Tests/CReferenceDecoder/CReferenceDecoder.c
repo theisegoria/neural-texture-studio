@@ -26,3 +26,20 @@ int ntex_test_gpu_params(const void *bytes, size_t count, void *out, size_t capa
     memcpy(out, &params, capacity < sizeof params ? capacity : sizeof params);
     return NTEX_OK;
 }
+
+#define NTEXBC_DECODER_IMPLEMENTATION
+#include "../../Sources/NeuralTextureKit/Resources/Decoder/ntexbc_decoder.h"
+
+int ntexbc_test_decode_texel(const void *bytes, size_t count, uint32_t mip, uint32_t x, uint32_t y, float *out) {
+    ntexbc_model model;
+    int status = ntexbc_parse(bytes, count, &model);
+    if (status == NTEXBC_OK) ntexbc_decode_texel(&model, mip, x, y, out);
+    return status;
+}
+
+int ntexbc_test_sample(const void *bytes, size_t count, float u, float v, float lod, float *out) {
+    ntexbc_model model;
+    int status = ntexbc_parse(bytes, count, &model);
+    if (status == NTEXBC_OK) ntexbc_sample(&model, u, v, lod, out);
+    return status;
+}

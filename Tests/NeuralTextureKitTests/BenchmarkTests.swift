@@ -25,4 +25,26 @@ struct BenchmarkTests {
         let hash = NTEXFormat.encode(model).reduce(UInt64(0xCBF2_9CE4_8422_2325)) { ($0 ^ UInt64($1)) &* 0x100_0000_01B3 }
         print("BENCH cpu-throughput texels/s=\(Int(rate)) batch=\(settings.batch) steps=\(settings.steps) cores=\(ProcessInfo.processInfo.activeProcessorCount) model-fnv=\(String(hash, radix: 16))")
     }
+
+    /// Block-latent export quality against the source .ntex model (WornPanels 256², a short schedule).
+    @Test func blockLatentExportQuality() throws {
+        let target = try Self.wornPanels()
+        var settings = TrainingSettings(density: .quality, quality: .preview, size: target.size, backend: .cpu)
+        settings.steps = Int(ProcessInfo.processInfo.environment["NTEX_BENCH_STEPS"] ?? "") ?? 1500
+        let source = try NeuralTextureTrainer(target: target, settings: settings).train()
+        let sourceReport = QualityReport.measure(model: source, against: target)
+        func line(_ name: String, _ r: QualityReport, _ bits: Double) -> String {
+            let mips = (0..<r.mips.count).map { String(format: "%.2f", r.meanPSNR(mip: $0)) }.joined(separator: " ")
+            return "BENCH bc \(name) bits/texel=\(String(format: "%.2f", bits)) psnr-per-mip=[\(mips)]"
+        }
+        print(line("ntex", sourceReport, source.bitsPerTexel))
+        for codec in LatentCodec.allCases {
+            var bc = BlockLatentSettings()
+            bc.codec = codec
+            bc.steps = Int(ProcessInfo.processInfo.environment["NTEX_BENCH_BC_STEPS"] ?? "") ?? 1500
+            let start = Date()
+            let export = try BlockLatentExporter.export(source, target: target, settings: bc)
+            print(line(codec.name, export.report, export.model.bitsPerTexel) + " seconds=\(Int(Date().timeIntervalSince(start)))")
+        }
+    }
 }
