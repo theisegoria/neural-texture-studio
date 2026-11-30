@@ -72,13 +72,14 @@ struct TrainingSection: View {
                 TextField("Budget", value: $budgetMiB, format: .number.precision(.fractionLength(0...3)))
                     .multilineTextAlignment(.trailing)
                     .labelsHidden()
+                    .accessibilityLabel("Size budget in mebibytes")
                     .onSubmit(applyBudget)
-                Text("MB").foregroundStyle(.secondary)
+                Text("MiB").foregroundStyle(.secondary).accessibilityHidden(true)
                 Button("Apply", action: applyBudget)
                     .buttonStyle(.glass)
             }
         }
-        .help("Picks the largest latent density and hidden width whose payload fits the budget (1 MB = 1,048,576 bytes).")
+        .help("Picks the largest latent density and hidden width whose payload fits the budget (1 MiB = 1,048,576 bytes).")
         if let fitMessage {
             Text(fitMessage).font(.caption).foregroundStyle(.secondary)
         }
@@ -277,6 +278,7 @@ struct ExportSection: View {
         Section {
             Button { ExportPanels.model(studio, document) } label: { Label("Export Neural Texture…", systemImage: "square.and.arrow.up") }
                 .disabled(document.model == nil)
+            BlockLatentExportRow(document: document)
             Button { ExportPanels.decodedPNGs(studio, document) } label: { Label("Export Decoded Maps…", systemImage: "photo.stack") }
                 .disabled(document.model == nil || document.decoded.isEmpty)
             Button { ExportPanels.decoder(studio) } label: { Label("Export Reference Decoder…", systemImage: "chevron.left.forwardslash.chevron.right") }
@@ -290,12 +292,59 @@ struct ExportSection: View {
         } header: {
             Text("Export")
         } footer: {
-            Text(".ntex is an open container. The reference decoder is a Metal shader and a single-file C header any engine can drop in, with the format specification.")
+            Text(".ntex is an open container. Block-compressed latents (.ntexbc) keep the latents in BC5 textures a shader samples directly, with a one-hidden-layer decoder. The reference decoders are Metal shaders and single-file C headers any engine can drop in, with the format specifications.")
+        }
+    }
+}
+
+/// "Export Block-Compressed Latents" (BC5, or RGBA8 for an engine's own encoder), its progress with
+/// Cancel, and the last export's size and quality.
+struct BlockLatentExportRow: View {
+    @Environment(StudioModel.self) private var studio
+    let document: MaterialDocument
+
+    var body: some View {
+        if let progress = document.blockExportProgress {
+            LabeledContent {
+                HStack(spacing: Spacing.s) {
+                    ProgressView(value: progress)
+                        .accessibilityLabel("Fitting block-compressed latents")
+                        .accessibilityValue(Text(progress, format: .percent.precision(.fractionLength(0))))
+                    Button("Cancel", systemImage: "xmark.circle.fill") { studio.cancelBlockExport() }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .help("Stop the export")
+                }
+            } label: {
+                Label("Fitting latents…", systemImage: "square.grid.3x3.square")
+            }
+        } else {
+            Menu {
+                Button("BC5 Latents (Smallest)…") { ExportPanels.blockLatents(studio, document, codec: .bc5) }
+                Button("RGBA8 Latents (For Your Own BC7 or ASTC Encoder)…") { ExportPanels.blockLatents(studio, document, codec: .rgba8) }
+            } label: {
+                Label("Export Block-Compressed Latents", systemImage: "square.grid.3x3.square")
+            }
+            .disabled(document.model == nil || document.target == nil)
+            .help("Writes a .ntexbc: latents as hardware-sampled textures and a one-hidden-layer decoder, fitted on the CPU in a few seconds.")
+            if let summary = document.blockExportSummary {
+                Text(summary)
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 }
 
 @MainActor enum ExportPanels {
+    static func blockLatents(_ studio: StudioModel, _ doc: MaterialDocument, codec: LatentCodec) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "\(doc.name).\(BlockLatentFormat.fileExtension)"
+        panel.allowedContentTypes = [UTType(filenameExtension: BlockLatentFormat.fileExtension) ?? .data]
+        panel.message = codec == .bc5 ? "BC5 latent textures with a one-hidden-layer decoder" : "RGBA8 latent textures with a one-hidden-layer decoder"
+        if panel.runModal() == .OK, let url = panel.url { studio.exportBlockLatents(doc, codec: codec, to: url) }
+    }
     static func model(_ studio: StudioModel, _ doc: MaterialDocument) {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "\(doc.name).\(NTEXFormat.fileExtension)"
@@ -320,7 +369,7 @@ struct ExportSection: View {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.canCreateDirectories = true
         panel.prompt = "Export Here"
-        panel.message = "Choose a folder for ntex_decode.metal, ntex_decoder.h and NTEX_FORMAT.md"
+        panel.message = "Choose a folder for the Metal shaders, C headers and format specifications"
         if panel.runModal() == .OK, let url = panel.url { studio.exportDecoder(to: url.appending(path: "NTEX Decoder")) }
     }
 }

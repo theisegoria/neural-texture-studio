@@ -61,6 +61,29 @@ public struct TextureImage: Sendable {
         return hi - lo > 0.5 / 255
     }
 
+    /// True when R, G and B differ somewhere (a packed map), judged on a small thumbnail so even 8K
+    /// files stay cheap; false for grey files and grey-in-RGB maps.
+    public static func hasDistinctColourChannels(_ url: URL) -> Bool {
+        if let model = properties(url)?[kCGImagePropertyColorModel] as? String, model == (kCGImagePropertyColorModelGray as String) { return false }
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                                                          kCGImageSourceThumbnailMaxPixelSize: 128] as CFDictionary)
+        else { return false }
+        let w = thumb.width, h = thumb.height
+        let space = thumb.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        let drawn: Bool = px.withUnsafeMutableBytes { raw in
+            guard let ctx = CGContext(data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+            ctx.setBlendMode(.copy)
+            ctx.draw(thumb, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard drawn else { return false }
+        for i in stride(from: 0, to: px.count, by: 4) where abs(Int(px[i]) - Int(px[i + 1])) > 3 || abs(Int(px[i]) - Int(px[i + 2])) > 3 { return true }
+        return false
+    }
+
     private static func properties(_ url: URL) -> [CFString: Any]? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
         return CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]

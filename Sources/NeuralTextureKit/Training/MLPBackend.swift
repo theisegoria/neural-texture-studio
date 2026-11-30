@@ -34,7 +34,9 @@ protocol MLPBackend: AnyObject {
     func run(parameters: [Float], outputWeights: [Float], parameterGradient: inout [Float]) throws -> Double
 }
 
-/// CPU backend: vDSP matrix products (AMX-backed) and vForce activations. Deterministic.
+/// CPU backend: vDSP matrix products (AMX-backed) and vForce activations. Deterministic: the
+/// element- and row-wise passes run in parallel chunks, but every value is computed exactly as in a
+/// serial loop and every sum keeps its serial order, so the result does not depend on core count.
 final class AccelerateMLP: MLPBackend {
     let shape: NetworkShape
     let batch: Int
@@ -60,27 +62,50 @@ final class AccelerateMLP: MLPBackend {
         let b = (0..<3).map { l in Array(p[s.biasOffset(l)..<s.biasOffset(l) + s.layers[l].outputs]) }
         // Forward.
         var z1 = matmul(x0, w[0], rows: B, inner: s.features, columns: s.hidden); addRowBias(&z1, b[0])
-        var a1 = z1; siluInPlace(&a1)
+        var a1 = z1; siluInPlace(&a1, rows: B, width: s.hidden)
         var z2 = matmul(a1, w[1], rows: B, inner: s.hidden, columns: s.hidden); addRowBias(&z2, b[1])
-        var a2 = z2; siluInPlace(&a2)
+        var a2 = z2; siluInPlace(&a2, rows: B, width: s.hidden)
         var y = matmul(a2, w[2], rows: B, inner: s.hidden, columns: s.outputs); addRowBias(&y, b[2])
-        // dL/dy = 2 w (y - t) / B.
-        var loss = 0.0
-        var dy = [Float](repeating: 0, count: B * s.outputs)
+        // dL/dy = 2 w (y - t) / B. Rows in parallel; the loss and per-output sums keep row order.
+        let O = s.outputs
+        var dy = [Float](repeating: 0, count: B * O)
+        var rowLosses = [Float](repeating: 0, count: B)
+        var perOutput = [Double](repeating: 0, count: O)
         let invB = 1 / Float(B)
-        var perOutput = [Double](repeating: 0, count: s.outputs)
-        for r in 0..<B {
-            var rowLoss: Float = 0, rowError: Float = 0
-            for o in 0..<s.outputs {
-                let i = r * s.outputs + o, e = y[i] - targets[i]
-                rowLoss += outputWeights[o] * e * e
-                rowError += e * e
-                perOutput[o] += Double(e * e)
-                dy[i] = 2 * outputWeights[o] * e * invB
+        y.withUnsafeBufferPointer { yp in
+            outputWeights.withUnsafeBufferPointer { wp in
+                dy.withUnsafeMutableBufferPointer { dp in
+                    rowLosses.withUnsafeMutableBufferPointer { lp in
+                        perOutput.withUnsafeMutableBufferPointer { pp in
+                            let yv = UncheckedSendable(yp.baseAddress!), wv = UncheckedSendable(wp.baseAddress!)
+                            let dv = UncheckedSendable(dp.baseAddress!), lv = UncheckedSendable(lp.baseAddress!)
+                            let tv = UncheckedSendable(targets), ev = UncheckedSendable(sampleError)
+                            forEachChunk(B, grain: 512) { rows in
+                                for r in rows {
+                                    var rowLoss: Float = 0, rowError: Float = 0
+                                    for o in 0..<O {
+                                        let i = r * O + o, e = yv.value[i] - tv.value[i]
+                                        rowLoss += wv.value[o] * e * e
+                                        rowError += e * e
+                                        dv.value[i] = 2 * wv.value[o] * e * invB
+                                    }
+                                    lv.value[r] = rowLoss
+                                    ev.value[r] = rowError
+                                }
+                            }
+                            let pv = UncheckedSendable(pp.baseAddress!)
+                            DispatchQueue.concurrentPerform(iterations: O) { o in
+                                var sum = 0.0
+                                for r in 0..<B { let i = r * O + o, e = yv.value[i] - tv.value[i]; sum += Double(e * e) }
+                                pv.value[o] = sum
+                            }
+                        }
+                    }
+                }
             }
-            loss += Double(rowLoss)
-            sampleError[r] = rowError
         }
+        var loss = 0.0
+        for r in 0..<B { loss += Double(rowLosses[r]) }
         outputError = perOutput
         // Backward.
         accumulate(&g, at: s.weightOffset(2), transposedProduct(a2, dy, rows: B, left: s.hidden, right: s.outputs))
@@ -110,9 +135,15 @@ func transposedProduct(_ a: [Float], _ b: [Float], rows: Int, left: Int, right: 
     matmul(transpose(a, rows: rows, columns: left), b, rows: left, inner: rows, columns: right)
 }
 
+/// Column sums in row order (pointer loop so the compiler vectorizes across columns; same sums).
 func columnSums(_ m: [Float], rows: Int, columns: Int) -> [Float] {
     var sums = [Float](repeating: 0, count: columns)
-    for r in 0..<rows { for c in 0..<columns { sums[c] += m[r * columns + c] } }
+    m.withUnsafeBufferPointer { mp in
+        sums.withUnsafeMutableBufferPointer { sp in
+            let src = mp.baseAddress!, dst = sp.baseAddress!
+            for r in 0..<rows { let row = src + r * columns; for c in 0..<columns { dst[c] += row[c] } }
+        }
+    }
     return sums
 }
 
@@ -120,10 +151,46 @@ func accumulate(_ g: inout [Float], at offset: Int, _ values: [Float]) {
     for i in 0..<values.count { g[offset + i] += values[i] }
 }
 
-/// d *= silu'(z) = s (1 + z (1 - s)), s = sigmoid(z).
+/// d *= silu'(z) = s (1 + z (1 - s)), s = sigmoid(z). Element-wise, in parallel chunks.
 func multiplySiluDerivative(_ d: inout [Float], _ z: [Float]) {
-    for i in 0..<d.count {
-        let s = 1 / (1 + exp(-z[i]))
-        d[i] *= s * (1 + z[i] * (1 - s))
+    let n = d.count
+    d.withUnsafeMutableBufferPointer { dp in
+        z.withUnsafeBufferPointer { zp in
+            let dv = UncheckedSendable(dp.baseAddress!), zv = UncheckedSendable(zp.baseAddress!)
+            forEachChunk(n, grain: 16_384) { range in
+                for i in range {
+                    let zi = zv.value[i], s = 1 / (1 + exp(-zi))
+                    dv.value[i] *= s * (1 + zi * (1 - s))
+                }
+            }
+        }
     }
+}
+
+/// In-place SiLU over `rows` rows of `width`, the same vDSP/vForce sequence as `siluInPlace(_:)` run on
+/// row chunks in parallel. Chunks start on whole rows (a multiple of the 32- or 64-wide hidden layer),
+/// so each element goes through the same code path as in one whole-buffer call.
+func siluInPlace(_ v: inout [Float], rows: Int, width: Int) {
+    v.withUnsafeMutableBufferPointer { vp in
+        let base = UncheckedSendable(vp.baseAddress!)
+        forEachChunk(rows, grain: 512) { range in
+            let n = range.count * width
+            var x = UnsafeMutableBufferPointer(start: base.value + range.lowerBound * width, count: n)
+            let scratch = UnsafeMutableBufferPointer<Float>.allocate(capacity: n)
+            defer { scratch.deallocate() }
+            var e = scratch
+            vDSP.negative(x, result: &e)
+            vForce.exp(e, result: &e)
+            vDSP.add(1, e, result: &e)
+            vDSP.divide(x, e, result: &x)
+        }
+    }
+}
+
+/// Runs `body` over contiguous sub-ranges of `0..<count`, in parallel when there is enough work. Only
+/// for index-independent work, so the split never changes a result.
+func forEachChunk(_ count: Int, grain: Int, _ body: @Sendable (Range<Int>) -> Void) {
+    let chunks = min(32, count / max(grain, 1))
+    guard chunks > 1 else { if count > 0 { body(0..<count) }; return }
+    DispatchQueue.concurrentPerform(iterations: chunks) { c in body(count * c / chunks..<count * (c + 1) / chunks) }
 }

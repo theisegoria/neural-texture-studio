@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+- **Block-compressed latent export (`.ntexbc` 1.0)**: a new, separately versioned container (the `.ntex` 1.x
+  format is unchanged). The latents become ordinary mipmapped textures, BC5 (8 bits per texel) or RGBA8 for an
+  engine's own BC7/ASTC encoder, sampled by the texture unit and decoded inline by a one-hidden-layer network
+  fitted to the compressed latents. Reference decoders in Swift, C (`ntexbc_decoder.h`) and Metal
+  (`ntexbc_decode.metal`, exact and hardware-sampled paths), with `NTEXBC_FORMAT.md`. On the WornPanels sample at
+  256² a BC5 file is about half the size of the `.ntex` (14.1 against 27.3 bits per texel) at similar PSNR.
+  CLI: `train --bc-latents bc5|rgba8`, `export-bc`, and `inspect` reads `.ntexbc`; app: Export Block-Compressed
+  Latents (Shift-Command-E). The Metal decoder compiles; its GPU parity test is still to be run.
+- **Faster CPU training, still bit-exact**: the scatter bucketing is a parallel counting sort and the
+  network's element-wise passes run in parallel with their serial arithmetic order, about 1.5x on a base M5
+  (same model bytes for the same seed).
+- **Mip-pair grid sharing (prototype, opt-in)**: `TrainingSettings.mipPairSharing` on the CPU backend. Odd mips
+  gain 2.6 to 3.8 dB and the latents shrink 20% on WornPanels, but `.ntex` 1.x cannot store shared grids yet.
+- **Interface sounds**: cues for import, training started and finished, a finished queue (once per batch),
+  exports and errors, with a Sounds settings tab; they follow the system's interface-sound setting.
+- **Settings in tabs** (General, Sounds, Compute), a glassy-teal accent, design tokens, and a default window
+  that fits a 1440 x 900 screen.
+- **Fixes**: a packed map that name detection missed can be split directly (its scalar role moves to R),
+  and grey scalar maps no longer show the packed toggle; the size budget reads MiB; the lit preview's
+  opacity path is tested.
+
 ## 1.1.0 — 2026-10-28
 - **GPU-resident training**: gather, network, latent scatter and both Adam updates run in one command buffer per
   step, queued back to back. 19.4M texels/s on a base M5, 6.7× the 1.0 GPU path.

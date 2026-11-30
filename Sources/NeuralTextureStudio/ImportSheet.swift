@@ -25,10 +25,7 @@ struct ImportSheet: View {
                             setFlipGreen: { flip in
                                 if let i = pending.sources.firstIndex(where: { $0.url == source.url }) { pending.sources[i].flipGreen = flip }
                             },
-                            setPerComponent: { on in
-                                guard let i = pending.sources.firstIndex(where: { $0.url == source.url }) else { return }
-                                pending.sources[i].components = on ? (pending.sources[i].components ?? Array(repeating: .unused, count: 4)) : nil
-                            })
+                            setPerComponent: { on in ChannelSource.setPerComponent(on, source: source.url, in: &pending.sources) })
                     }
                 } header: {
                     Text("Channels guessed from file names")

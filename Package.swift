@@ -22,5 +22,8 @@ let package = Package(
         .target(name: "CReferenceDecoder", path: "Tests/CReferenceDecoder"),
         .testTarget(name: "NeuralTextureKitTests", dependencies: ["NeuralTextureKit", "CReferenceDecoder"],
                     swiftSettings: [.swiftLanguageMode(.v6)]),
+        // App-level logic and offscreen renders of the app's views (no windows are opened).
+        .testTarget(name: "NeuralTextureStudioTests", dependencies: ["NeuralTextureStudio", "NeuralTextureKit"],
+                    swiftSettings: [.swiftLanguageMode(.v6)]),
     ]
 )
