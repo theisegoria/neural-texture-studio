@@ -110,6 +110,17 @@ On the GPU the same material at 256² with the thorough schedule (8,000 steps of
 texels/s, 13.5 s per model. With adaptive balance on (the default), cavity gains 2.5 dB and AO 0.8 dB over a run
 without it, at the same mean.
 
+## From a photo, with Material Lab
+[Material Lab](https://github.com/theisegoria/material-lab-mac) derives a full PBR set from one photo. Neural Texture
+Studio reads its `.pbrmaterial` bundles directly: each map's role comes from the bundle's manifest, and metalness comes
+from its packed ORM. In Material Lab for Mac, choose **Material › Send to Neural Texture Studio** (⌥⌘E). On the command
+line, one script runs the whole chain:
+
+```sh
+Scripts/photo-to-neural-texture.sh photo.jpg out/ --preset red-brick --bc
+# out/photo.pbrmaterial  out/photo.ntex  out/photo.ntexbc  out/decoder/
+```
+
 ## Using a model in an engine
 Copy `ntex_decode.metal` and `ntex_decoder.h` into your engine (`neural-texture export-decoder`, or **Export Reference
 Decoder…** in the app). Then:
