@@ -7,7 +7,11 @@
   latent levels; 1.0 readers refuse those codes in the header, 1.1 readers read every 1.0 file, and
   unpaired exports still write 1.0. Swift, C and Metal decoders and `NTEXBC_FORMAT.md` are updated.
   `.ntex` stays 1.x (its readers accept any minor and ignore the flags, so a layout change there is a new
-  major); writing a shared model to `.ntex` resamples its grids per mip. WORNPANELS_RESULT
+  major); writing a shared model to `.ntex` resamples its grids per mip. On WornPanels at 256² (CPU, 1,500 steps)
+  sharing lifts the odd mips by 2.8 to 3.8 dB (36.5 dB at mips 1 and 3) at 22.0 instead of 27.3 latent
+  bits per texel, and the paired BC5 `.ntexbc` is 11.4 instead of 14.1 bits per texel with odd mips at
+  37.4 and 36.6 dB; even mips lose 0.3 to 0.9 dB. A shared model resampled into `.ntex` loses about
+  6 dB on the odd mips, so `.ntexbc` is the file for shared models.
 - **4K and 8K training in 24 GB**: the trainer no longer copies the material's mip chain (the targets are
   built by streaming 2x2 reductions, bit-identical) and draws latents straight into their storage. From
   4096² up the fine mips' targets are paged by 1024² tiles (double-buffered on the GPU) while the coarse
