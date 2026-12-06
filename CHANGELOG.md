@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 — prepared 7 December 2026 (not yet released or notarized)
 - **Block-compressed latent export (`.ntexbc` 1.0)**: a new, separately versioned container (the `.ntex` 1.x
   format is unchanged). The latents become ordinary mipmapped textures, BC5 (8 bits per texel) or RGBA8 for an
   engine's own BC7/ASTC encoder, sampled by the texture unit and decoded inline by a one-hidden-layer network
