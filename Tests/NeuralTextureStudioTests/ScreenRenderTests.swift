@@ -85,6 +85,22 @@ struct ScreenRenderTests {
         }
     }
 
+    /// The training-memory estimate for an 8192² nine-role material (paged) and the 256² sample.
+    @Test func trainingMemory() throws {
+        let gpu = TrainingSettings(density: .quality, quality: .standard, size: 8192, backend: .gpu)
+        let rows = Form {
+            Section("8192² · nine roles") {
+                TrainingMemoryRow(plan: TrainingMemoryPlan(size: 8192, outputs: 17, settings: gpu), sharing: false, shareMipPairs: {})
+            }
+            Section("256² · nine roles") {
+                TrainingMemoryRow(plan: TrainingMemoryPlan(size: 256, outputs: 17, settings: TrainingSettings()), sharing: false, shareMipPairs: {})
+            }
+        }.formStyle(.grouped)
+        for dark in [false, true] {
+            try Self.render(rows.tint(Palette.accent).frame(width: 340, height: 260), size: CGSize(width: 340, height: 260), dark: dark, name: "training-memory")
+        }
+    }
+
     @Test func settings() throws {
         for dark in [false, true] {
             try Self.render(SoundSettings(systemSoundsOn: false).tint(Palette.accent).frame(width: 460, height: 240),

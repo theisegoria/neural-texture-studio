@@ -416,6 +416,8 @@ final class StudioModel {
             queue.removeFirst()
             if let doc = documents.first(where: { $0.id == next }) { startTraining(doc, announce: false); return }
         }
+        // The queue is done: release the GPU buffers the batch reused (the compiled pipelines stay).
+        GPUTrainingContext.purgeShared()
     }
 
     // MARK: Export

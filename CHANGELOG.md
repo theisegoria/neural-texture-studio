@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+- **Mip-pair grid sharing on the GPU and in a file**: `TrainingSettings.mipPairSharing` (CLI
+  `--share-mip-pairs`, app: Share mip-pair grids) now trains on both backends. Shared models are stored
+  exactly in `.ntexbc` 1.1, whose new mip-paired codec codes (2 = RGBA8, 3 = BC5) keep only the even mips'
+  latent levels; 1.0 readers refuse those codes in the header, 1.1 readers read every 1.0 file, and
+  unpaired exports still write 1.0. Swift, C and Metal decoders and `NTEXBC_FORMAT.md` are updated.
+  `.ntex` stays 1.x (its readers accept any minor and ignore the flags, so a layout change there is a new
+  major); writing a shared model to `.ntex` resamples its grids per mip. WORNPANELS_RESULT
+- **4K and 8K training in 24 GB**: the trainer no longer copies the material's mip chain (the targets are
+  built by streaming 2x2 reductions, bit-identical) and draws latents straight into their storage. From
+  4096² up the fine mips' targets are paged by 1024² tiles (double-buffered on the GPU) while the coarse
+  mips stay resident; `TrainingSettings.tiling` / `--tile` overrides it. `TrainingMemoryPlan` estimates a
+  run's resident memory before it starts, shown in the app's Training section and printed by the CLI: a
+  4096² nine-role GPU run plans about 2.3 GB including the material (budget 3 GiB, tested), 8192² about
+  8.1 GB (budget 10 GiB). CPU training below 4096² is byte-for-byte unchanged.
+- **One GPU pipeline per batch**: `GPUTrainingContext` compiles the training library and pipelines once
+  and pools the network graphs and unified-memory buffers, so a batch (app queue or `neural-texture batch`)
+  reuses them material after material; the app releases the pool when its queue empties.
+
 ## 1.2.0 — prepared 7 December 2026 (not yet released or notarized)
 - **Block-compressed latent export (`.ntexbc` 1.0)**: a new, separately versioned container (the `.ntex` 1.x
   format is unchanged). The latents become ordinary mipmapped textures, BC5 (8 bits per texel) or RGBA8 for an

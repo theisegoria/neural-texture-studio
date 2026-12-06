@@ -111,4 +111,7 @@ public final class GPUTrainingContext: @unchecked Sendable {
 
     /// Releases every pooled buffer and cached graph.
     public func purge() { lock.withLock { freeBuffers.removeAll(); networks.removeAll() } }
+
+    /// Purges the shared context if one was created (an app calls this when its training queue empties).
+    public static func purgeShared() { sharedLock.withLock { sharedContext }?.purge() }
 }
