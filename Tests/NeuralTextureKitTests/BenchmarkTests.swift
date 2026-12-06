@@ -69,6 +69,12 @@ struct BenchmarkTests {
                 let stored = model.materializingSharedGrids()
                 print(line("shared-materialized-ntex", stored, bytes: stored.payloadBytes))
             }
+            // The exact storage path: a BC5 .ntexbc (mip-paired for the shared model, minor 1).
+            var bc = BlockLatentSettings()
+            bc.steps = Int(ProcessInfo.processInfo.environment["NTEX_BENCH_BC_STEPS"] ?? "") ?? 1500
+            let export = try BlockLatentExporter.export(model, target: target, settings: bc)
+            let mips = (0..<export.report.mips.count).map { String(format: "%.2f", export.report.meanPSNR(mip: $0)) }.joined(separator: " ")
+            print("BENCH share \(share ? "shared" : "default")-ntexbc-bc5 paired=\(export.model.sharesMipPairs) bits/texel=\(String(format: "%.2f", export.model.bitsPerTexel)) psnr-per-mip=[\(mips)]")
         }
     }
 }

@@ -48,9 +48,15 @@ struct TrainingSection: View {
             Picker("Device", selection: Binding(get: { document.settings.backend }, set: { studio.setBackend(document, $0) })) {
                 ForEach(TrainingBackend.allCases) { Text($0.title).tag($0) }
             }
+            Toggle("Share mip-pair grids", isOn: Binding(get: { document.settings.sharesMipPairs },
+                                                         set: { document.settings.mipPairSharing = $0 ? true : nil }))
+                .help("Odd mips sample the even mip's latent grids: about 20 % fewer latent bytes and sharper odd mips. Block-compressed (.ntexbc) exports store them exactly; .ntex files hold them resampled per mip.")
             LabeledContent("Schedule", value: "\(document.settings.steps.formatted()) steps × \(document.settings.batch.formatted())")
             if document.size > 0 {
                 LabeledContent("Estimated size", value: ByteCountFormatter.string(fromByteCount: Int64(estimatedBytes), countStyle: .binary))
+                TrainingMemoryRow(plan: TrainingMemoryPlan(size: document.size, outputs: ChannelLayout(roles: document.assignedRoles).outputs,
+                                                           settings: document.settings),
+                                  sharing: document.settings.sharesMipPairs, shareMipPairs: { document.settings.mipPairSharing = true })
                 fitToSize
             }
             if !document.assignedRoles.isEmpty {
@@ -293,6 +299,43 @@ struct ExportSection: View {
             Text("Export")
         } footer: {
             Text(".ntex is an open container. Block-compressed latents (.ntexbc) keep the latents in BC5 textures a shader samples directly, with a one-hidden-layer decoder. The reference decoders are Metal shaders and single-file C headers any engine can drop in, with the format specifications.")
+        }
+    }
+}
+
+/// Memory the training run will keep resident, shown before training starts, with a warning (and the
+/// one setting that reduces it) when it would crowd the machine.
+struct TrainingMemoryRow: View {
+    let plan: TrainingMemoryPlan
+    let sharing: Bool
+    let shareMipPairs: () -> Void
+
+    var body: some View {
+        let format = { (n: Int) in ByteCountFormatter.string(fromByteCount: Int64(n), countStyle: .memory) }
+        LabeledContent("Training memory") {
+            Text(format(plan.totalBytes))
+                .monospacedDigit()
+                .foregroundStyle(plan.fits() ? Color.primary : Color.orange)
+        }
+        .help(plan.summary)
+        .accessibilityValue(Text(plan.summary))
+        if let tile = plan.tileSize {
+            Text("Targets are paged in \(tile)² tiles, so only \(format(plan.targetBytes)) of them stay resident.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        if !plan.fits() {
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                Label("This run needs more than 60 % of this Mac's memory. Close other apps, or train a smaller size.", systemImage: "memorychip")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                if !sharing {
+                    Button("Share Mip-Pair Grids", action: shareMipPairs)
+                        .buttonStyle(.glass)
+                        .controlSize(.small)
+                        .help("Cuts the latent state by about a fifth.")
+                }
+            }
         }
     }
 }

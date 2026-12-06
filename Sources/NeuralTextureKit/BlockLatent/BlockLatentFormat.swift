@@ -1,13 +1,13 @@
 import Foundation
 
-/// The `.ntexbc` container (block-compressed latents, version 1.0), separate from and independent of
-/// `.ntex` 1.x. Everything is little-endian; see NTEXBC_FORMAT.md.
+/// The `.ntexbc` container (block-compressed latents, version 1.0, or 1.1 for mip-paired latents),
+/// separate from and independent of `.ntex` 1.x. Everything is little-endian; see NTEXBC_FORMAT.md.
 ///
 ///     Header, 64 bytes
 ///       0  char[4]  magic "NTBC"
-///       4  u16      major version (1)        6  u16  minor version (0)
+///       4  u16      major version (1)        6  u16  minor version (0, or 1 when mip-paired)
 ///       8  u32      size (mip 0 extent)     12  u32  mip count (log2(size) - 3)
-///      16  u32      latent codec (0 RGBA8, 1 BC5)
+///      16  u32      latent codec (0 RGBA8, 1 BC5; 2 and 3 are the same with mip-paired levels, minor 1)
 ///      20  u32      A divisor               24  u32  B divisor
 ///      28  u32      feature count (25)      32  u32  hidden width
 ///      36  u32      output count            40  u32  layer count (2)
@@ -17,24 +17,34 @@ import Foundation
 ///     Name: UTF-8 bytes, zero-padded to a multiple of 4
 ///     Layers: for each layer, f16 weights [inputs][outputs] row-major (padded to 4), f32 biases [outputs]
 ///     Dequantisation: for each mip, A then B: f32 scale[8], f32 offset[8]
-///     Textures: grid A's textures then grid B's; for each texture, for each mip:
+///     Textures: grid A's textures then grid B's; for each texture, for each stored mip (every mip, or
+///       the even mips when mip-paired):
 ///       u32 extent, u32 byte count, level bytes (padded to 4)
 ///     Trailer: u32 CRC-32 (IEEE) of every preceding byte
 public enum BlockLatentFormat {
     public static let fileExtension = "ntexbc"
     public static let magic: [UInt8] = Array("NTBC".utf8)
     public static let majorVersion: UInt16 = 1
+    /// The newest minor version this code reads and writes (1 added the mip-paired codec codes 2 and 3).
+    public static let currentMinorVersion: UInt16 = 1
+    /// The minor version a model is written with: 0 unless it is mip-paired, so 1.0 readers keep
+    /// reading every file they can decode.
+    public static func minorVersion(for model: BlockLatentModel) -> UInt16 { model.sharesMipPairs ? 1 : 0 }
+    /// The minor version of files without mip pairs (kept for source compatibility).
     public static let minorVersion: UInt16 = 0
+    /// The codec field: the codec, plus 2 when mip-paired (codes a 1.0 reader rejects before reading on).
+    public static func codecCode(for model: BlockLatentModel) -> UInt32 { model.codec.rawValue | (model.sharesMipPairs ? 2 : 0) }
     public static let headerBytes = 64
 
     public enum ReadError: LocalizedError, Equatable {
-        case notNTEXBC, unsupportedVersion(Int), truncated, corrupt(String), checksum
+        case notNTEXBC, unsupportedVersion(Int), truncated, corrupt(String), checksum, unsupportedCodec(Int)
         public var errorDescription: String? {
             switch self {
             case .notNTEXBC: "Not a block-latent neural texture (.ntexbc) file."
             case .unsupportedVersion(let v): "Unsupported .ntexbc major version \(v)."
             case .truncated: "The .ntexbc file is truncated."
             case .corrupt(let what): "The .ntexbc file is malformed: \(what)."
+            case .unsupportedCodec(let code): "The .ntexbc file uses latent codec \(code), which this version does not know (written by a newer version)."
             case .checksum: "The .ntexbc file failed its checksum."
             }
         }
@@ -43,8 +53,8 @@ public enum BlockLatentFormat {
     public static func encode(_ model: BlockLatentModel) -> Data {
         var w = ByteWriter()
         let name = Array(model.name.utf8.prefix(1024))
-        w.bytes(magic); w.u16(majorVersion); w.u16(minorVersion)
-        for v in [model.size, model.mips, Int(model.codec.rawValue), model.aDivisor, model.bDivisor,
+        w.bytes(magic); w.u16(majorVersion); w.u16(minorVersion(for: model))
+        for v in [model.size, model.mips, Int(codecCode(for: model)), model.aDivisor, model.bDivisor,
                   NeuralTextureModel.featureCount, model.hiddenWidth, model.outputs, model.layers.count,
                   model.layout.entries.count, name.count, 0] { w.u32(UInt32(v)) }
         let payloadAt = w.data.count; w.u64(0)
@@ -57,9 +67,10 @@ public enum BlockLatentFormat {
         }
         for mip in model.grids { for g in mip { for s in g.scale { w.f32(s) }; for o in g.offset { w.f32(o) } } }
         let perGrid = model.codec.texturesPerGrid
+        let stored = BlockLatentModel.storedMips(mips: model.mips, paired: model.sharesMipPairs)
         for (t, texture) in model.levels.enumerated() {
-            for (m, level) in texture.enumerated() {
-                w.u32(UInt32(model.grids[m][t / perGrid].cells)); w.u32(UInt32(level.count))
+            for (j, level) in texture.enumerated() {
+                w.u32(UInt32(model.grids[stored[j]][t / perGrid].cells)); w.u32(UInt32(level.count))
                 w.bytes(level); w.pad()
             }
         }
@@ -85,7 +96,10 @@ public enum BlockLatentFormat {
         _ = try read { try r.u64() }
         guard size >= NeuralTextureModel.minimumSize, size <= MaterialImporter.maximumSize, size.nonzeroBitCount == 1 else { throw ReadError.corrupt("size \(size)") }
         guard mips == NeuralTextureModel.mipCount(forSize: size) else { throw ReadError.corrupt("mip count \(mips)") }
-        guard let codec = LatentCodec(rawValue: UInt32(codecCode)) else { throw ReadError.corrupt("latent codec \(codecCode)") }
+        guard (0...3).contains(codecCode), let codec = LatentCodec(rawValue: UInt32(codecCode & 1)) else {
+            throw ReadError.unsupportedCodec(codecCode)
+        }
+        let paired = codecCode & 2 != 0
         guard features == NeuralTextureModel.featureCount, layerCount == BlockLatentModel.layerCount,
               (1...256).contains(hidden), (1...64).contains(outputs) else { throw ReadError.corrupt("network shape") }
         guard aDiv >= 1, bDiv >= 1, aDiv <= 64, bDiv <= 64 else { throw ReadError.corrupt("divisors") }
@@ -120,7 +134,7 @@ public enum BlockLatentFormat {
         for t in 0..<2 * codec.texturesPerGrid {
             let divisor = t < codec.texturesPerGrid ? aDiv : bDiv
             var texture: [[UInt8]] = []
-            for m in 0..<mips {
+            for m in BlockLatentModel.storedMips(mips: mips, paired: paired) {
                 let extent = Int(try read { try r.u32() }), count = Int(try read { try r.u32() })
                 guard extent == NeuralTextureModel.cells(size: size, mip: m, divisor: divisor),
                       count == codec.levelBytes(extent: extent) else { throw ReadError.corrupt("texture level extent") }
@@ -130,7 +144,8 @@ public enum BlockLatentFormat {
         }
         guard r.offset == data.count - 4 else { throw ReadError.corrupt("trailing bytes") }
         return BlockLatentModel(name: name, size: size, layout: layout, aDivisor: aDiv, bDivisor: bDiv, codec: codec,
-                                hiddenWidth: hidden, scales: scales, offsets: offsets, levels: levels, layers: layers)
+                                hiddenWidth: hidden, scales: scales, offsets: offsets, levels: levels, layers: layers,
+                                sharesMipPairs: paired)
     }
 
     public static func write(_ model: BlockLatentModel, to url: URL) throws { try encode(model).write(to: url, options: .atomic) }

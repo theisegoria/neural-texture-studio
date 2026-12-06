@@ -15,6 +15,10 @@
 // constant block (NeuralTextureKit's BlockLatentModel.gpuParams() fills it). Sampler for the fast path:
 // linear min/mag filter, nearest mip filter, repeat addressing; pass the trained mip as an explicit level.
 //
+// Mip-paired files (format 1.1, codec codes 2 and 3; params.mipPairs = 1) store only the even mips'
+// latent levels: odd mip 2k + 1 samples level 2k (its extent and its dequantisation entry) and keeps its
+// own mip index in the feature encoding. Odd texture levels are left unused.
+//
 // The exact path reproduces the CPU reference (ntexbc_decoder.h) to within float rounding of the
 // texture unit's BC5 decode. The sampled path filters with the texture unit's own weight precision,
 // which differs from the reference by up to about 1/256 of a texel step; both decode the same model.
@@ -35,12 +39,15 @@ struct NTEXBCParams {
     uint weightOffset[2], biasOffset[2];          // byte offsets into the file buffer
     float scale[NTEXBC_MAX_MIPS][2][NTEXBC_LATENT_CHANNELS];
     float offset[NTEXBC_MAX_MIPS][2][NTEXBC_LATENT_CHANNELS];
+    uint mipPairs, pad0, pad1, pad2;              // 1 when odd mips sample the even mip's levels (format 1.1)
 };
 
 typedef array<texture2d<float, access::read>, NTEXBC_MAX_TEXTURES> NTEXBCReadTextures;
 typedef array<texture2d<float, access::sample>, NTEXBC_MAX_TEXTURES> NTEXBCSampleTextures;
 
 static inline uint ntexbcCells(uint size, uint mip, uint divisor) { return max(1u, (size >> mip) / divisor); }
+/// The latent level a trained mip samples: itself, or the even mip below when the file is mip-paired.
+static inline uint ntexbcLevel(constant NTEXBCParams &p, uint mip) { return p.mipPairs != 0 ? (mip & ~1u) : mip; }
 
 static inline void ntexbcEncoding(uint mip, float fx, float fy, thread float *features) {
     const float tau = 6.28318530717958647692f;
@@ -53,8 +60,9 @@ static inline void ntexbcEncoding(uint mip, float fx, float fy, thread float *fe
 static inline void ntexbcFeaturesExact(NTEXBCReadTextures latents, constant NTEXBCParams &p, float2 uv, uint mip,
                                        thread float *features) {
     float fx = 0, fy = 0;
+    uint level = ntexbcLevel(p, mip);
     for (uint kind = 0; kind < 2; ++kind) {
-        int n = int(ntexbcCells(p.size, mip, kind == 0 ? p.aDivisor : p.bDivisor));
+        int n = int(ntexbcCells(p.size, level, kind == 0 ? p.aDivisor : p.bDivisor));
         float gx = uv.x * float(n) - 0.5f, gy = uv.y * float(n) - 0.5f;
         float x0 = floor(gx), y0 = floor(gy), tx = gx - x0, ty = gy - y0;
         if (kind == 0) { fx = tx; fy = ty; }
@@ -64,12 +72,12 @@ static inline void ntexbcFeaturesExact(NTEXBCReadTextures latents, constant NTEX
         float w[4] = {(1 - tx) * (1 - ty), tx * (1 - ty), (1 - tx) * ty, tx * ty};
         for (uint t = 0; t < p.texturesPerGrid; ++t) {
             float4 v[4];
-            for (uint j = 0; j < 4; ++j) v[j] = latents[kind * p.texturesPerGrid + t].read(corner[j], mip);
+            for (uint j = 0; j < 4; ++j) v[j] = latents[kind * p.texturesPerGrid + t].read(corner[j], level);
             for (uint c = 0; c < p.channelsPerTexture; ++c) {
                 float s = 0;
                 for (uint j = 0; j < 4; ++j) s += w[j] * v[j][c];
                 uint channel = t * p.channelsPerTexture + c;
-                features[kind * NTEXBC_LATENT_CHANNELS + channel] = s * p.scale[mip][kind][channel] + p.offset[mip][kind][channel];
+                features[kind * NTEXBC_LATENT_CHANNELS + channel] = s * p.scale[level][kind][channel] + p.offset[level][kind][channel];
             }
         }
     }
@@ -79,16 +87,17 @@ static inline void ntexbcFeaturesExact(NTEXBCReadTextures latents, constant NTEX
 /// Features from hardware bilinear samples (one sample per latent texture).
 static inline void ntexbcFeaturesSampled(NTEXBCSampleTextures latents, sampler s, constant NTEXBCParams &p, float2 uv,
                                          uint mip, thread float *features) {
+    uint lod = ntexbcLevel(p, mip);
     for (uint kind = 0; kind < 2; ++kind) {
         for (uint t = 0; t < p.texturesPerGrid; ++t) {
-            float4 v = latents[kind * p.texturesPerGrid + t].sample(s, uv, level(float(mip)));
+            float4 v = latents[kind * p.texturesPerGrid + t].sample(s, uv, level(float(lod)));
             for (uint c = 0; c < p.channelsPerTexture; ++c) {
                 uint channel = t * p.channelsPerTexture + c;
-                features[kind * NTEXBC_LATENT_CHANNELS + channel] = v[c] * p.scale[mip][kind][channel] + p.offset[mip][kind][channel];
+                features[kind * NTEXBC_LATENT_CHANNELS + channel] = v[c] * p.scale[lod][kind][channel] + p.offset[lod][kind][channel];
             }
         }
     }
-    float n = float(ntexbcCells(p.size, mip, p.aDivisor));
+    float n = float(ntexbcCells(p.size, lod, p.aDivisor));
     float2 g = uv * n - 0.5f;
     float2 f = g - floor(g);
     ntexbcEncoding(mip, f.x, f.y, features);

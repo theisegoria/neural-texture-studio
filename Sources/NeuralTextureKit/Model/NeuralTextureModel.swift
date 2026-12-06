@@ -106,6 +106,16 @@ public struct NeuralTextureModel: Sendable {
         }
     }
 
+    /// True when every odd mip samples the even mip's grids (a model trained with
+    /// `TrainingSettings.mipPairSharing`). Such a model exports losslessly to a mip-paired `.ntexbc`;
+    /// `.ntex` 1.x needs `materializingSharedGrids()`.
+    public var sharesMipPairs: Bool {
+        guard mips > 1 else { return false }
+        return stride(from: 1, to: mips, by: 2).allSatisfy { m in
+            grids[m] == grids[m - 1] && grids[m - 1][0].cells == Self.cells(size: size, mip: m - 1, divisor: aDivisor)
+        }
+    }
+
     /// The model with every shared (larger than its mip's extent) grid box-filtered down to the mip's
     /// own extent and requantized, so it can be stored as `.ntex` 1.x. This approximates the shared
     /// decode: the network was trained on the finer grid.

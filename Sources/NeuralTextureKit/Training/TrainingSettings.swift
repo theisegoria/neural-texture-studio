@@ -45,13 +45,20 @@ public struct TrainingSettings: Codable, Sendable, Hashable {
     public var balanceExponent: Float { adaptiveBalance ?? 0.5 }
     /// Loss weight per role (default 1).
     public var roleWeights: [ChannelRole: Float] = [:]
-    /// Prototype, off by default (nil): mip pairs share latent grids, as in Vaidyanathan et al. 2023,
+    /// Opt-in, off by default (nil): mip pairs share latent grids, as in Vaidyanathan et al. 2023,
     /// so mip 2k + 1 samples mip 2k's grids (twice the latent density for the odd mips, no grids of
-    /// their own). CPU backend only. The trained model decodes in memory, but `.ntex` 1.x stores one
-    /// grid pair per mip at that mip's own extent: `NeuralTextureModel.materializingSharedGrids()`
-    /// box-filters the shared grids into that layout (an approximation) before writing.
+    /// their own; about 20 % fewer latent bytes). Both backends. The trained model decodes in memory
+    /// and exports losslessly to `.ntexbc` (minor 1, mip-paired codecs). `.ntex` 1.x stores one grid
+    /// pair per mip at that mip's own extent, so writing `.ntex` goes through
+    /// `NeuralTextureModel.materializingSharedGrids()`, which box-filters the shared grids into that
+    /// layout (an approximation).
     public var mipPairSharing: Bool?
     public var sharesMipPairs: Bool { mipPairSharing ?? false }
+    /// Target paging for large materials: the mip-0 tile extent the trainer keeps resident. nil is
+    /// automatic (1024 from 4096² up, unpaged below), 0 never pages, any other value is rounded down
+    /// to a power of two (at least size / 16). Paging bounds the trainer's own target memory to the
+    /// coarse mips plus two tiles; see `TrainingMemoryPlan`.
+    public var tiling: Int?
     public var backend: TrainingBackend = .automatic
 
     public init() {}

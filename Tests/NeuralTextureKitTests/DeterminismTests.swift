@@ -62,7 +62,7 @@ import Testing
     }
 
     /// Mip-pair sharing (opt-in prototype): odd mips sample the even mip's grids; materializing them
-    /// gives a valid .ntex 1.x model; the GPU backend refuses it; old settings JSON still decodes.
+    /// gives a valid .ntex 1.x model; old settings JSON still decodes.
     @Test func mipPairSharingPrototype() throws {
         let target = syntheticMaterial(size: 64)
         var settings = cpuSettings(steps: 120, seed: 2)
@@ -76,12 +76,9 @@ import Testing
         let finite = shared.decodeMip(1).allSatisfy { $0.isFinite }
         #expect(finite)
 
-        var gpu = settings; gpu.backend = .gpu
-        #expect(throws: TrainingError.self) { _ = try NeuralTextureTrainer(target: target, settings: gpu) }
-
         let old = try JSONEncoder().encode(TrainingSettings())
         var json = try JSONSerialization.jsonObject(with: old) as! [String: Any]
-        json.removeValue(forKey: "mipPairSharing")
+        json.removeValue(forKey: "mipPairSharing"); json.removeValue(forKey: "tiling")
         let decoded = try JSONDecoder().decode(TrainingSettings.self, from: JSONSerialization.data(withJSONObject: json))
         #expect(!decoded.sharesMipPairs)
     }

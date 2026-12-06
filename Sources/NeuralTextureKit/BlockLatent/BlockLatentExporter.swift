@@ -64,6 +64,8 @@ final class BlockLatentFitter {
     static let features = NeuralTextureModel.featureCount
     /// Per (mip, kind): first cell and extent.
     let grids: [(first: Int, cells: Int)]
+    /// True when the source shares mip-pair grids (the export then stores only the even mips' levels).
+    let paired: Bool
     var scale: [Float], offset: [Float]          // per grid, 8 channels
     var latents: [Float]                         // cells * 8, unorm
     var latentM: [Float], latentV: [Float], latentG: [Float]
@@ -78,11 +80,14 @@ final class BlockLatentFitter {
         mips = target.mipChain(); size = target.size; outputs = target.outputs; hidden = settings.hiddenWidth
         var table: [(Int, Int)] = [], cursor = 0
         var lat: [Float] = [], sc: [Float] = [], off: [Float] = []
-        for mip in source.grids {
-            for g in mip {
+        // A mip-paired source keeps its sharing: odd mips alias the even mip's latents (and its range).
+        paired = source.sharesMipPairs
+        for (m, mip) in source.grids.enumerated() {
+            for (kind, g) in mip.enumerated() {
+                sc += g.scale; off += g.offset
+                if paired && m % 2 == 1 { table.append(table[(m - 1) * 2 + kind]); continue }
                 table.append((cursor, g.cells)); cursor += g.cells * g.cells
                 lat += g.codes.map { Float($0) / 255 }
-                sc += g.scale; off += g.offset
             }
         }
         grids = table; latents = lat; scale = sc; offset = off
@@ -111,7 +116,7 @@ final class BlockLatentFitter {
     func compressLatents() {
         let codec = settings.codec, perGrid = codec.texturesPerGrid
         levels = Array(repeating: [], count: 2 * perGrid)
-        for (gi, g) in grids.enumerated() {
+        for (gi, g) in grids.enumerated() where !(paired && (gi / 2) % 2 == 1) {
             let bytes = (0..<g.cells * g.cells * 8).map { UInt8(min(max((latents[g.first * 8 + $0] * 255).rounded(), 0), 255)) }
             let encoded = BlockLatentModel.encodeGrid(bytes, cells: g.cells, codec: codec)
             let kind = gi % 2, cpt = codec.channelsPerTexture
@@ -229,6 +234,6 @@ final class BlockLatentFitter {
         let offsets = (0..<mips.count).map { m in (0..<2).map { k in Array(offset[(m * 2 + k) * 8..<(m * 2 + k) * 8 + 8]) } }
         return BlockLatentModel(name: source.name, size: size, layout: source.layout, aDivisor: source.aDivisor,
                                 bDivisor: source.bDivisor, codec: settings.codec, hiddenWidth: hidden,
-                                scales: scales, offsets: offsets, levels: levels, layers: layers)
+                                scales: scales, offsets: offsets, levels: levels, layers: layers, sharesMipPairs: paired)
     }
 }

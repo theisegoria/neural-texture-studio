@@ -18,6 +18,9 @@ USAGE
         --hidden 32|64                       hidden-layer width (default 32)
         --balance γ                          adaptive mip/channel balance exponent (default 0.5, 0 = off)
         --backend auto|gpu|cpu               (default auto)
+        --share-mip-pairs                    odd mips sample the even mip's latent grids (about 20 % fewer
+                                             latents; stored exactly in .ntexbc 1.1, resampled for .ntex)
+        --tile N                             page targets by N x N tiles (default: 1024 from 4096 up; 0 = never)
         --max-size N                         train at most N x N (power of two)
         --role file=role                     override a guessed role (repeatable)
         --flip-green file                    treat a normal map as DirectX (-Y)
@@ -105,6 +108,8 @@ struct TrainOptions {
     var maxBytes: Int?
     var minPSNR: Double?
     var blockLatents: BlockLatentSettings?
+    var shareMipPairs = false
+    var tiling: Int?
 
     @MainActor static func parse() throws -> TrainOptions {
         var o = TrainOptions()
@@ -130,6 +135,11 @@ struct TrainOptions {
         o.compare = flag("--compare")
         o.report = option("--report").map(url)
         o.blockLatents = try blockLatentSettings(required: false)
+        o.shareMipPairs = flag("--share-mip-pairs")
+        if let t = option("--tile") {
+            guard let v = Int(t), v >= 0 else { throw Failure(message: "--tile expects a tile extent in texels (0 = never page)") }
+            o.tiling = v
+        }
         for pair in options("--role") {
             let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
             guard parts.count == 2, let role = ChannelRole(rawValue: parts[1]) else {
@@ -164,6 +174,8 @@ struct TrainOptions {
         if let steps { s.steps = steps }
         if let seed { s.seed = seed }
         s.roleWeights = weights
+        if shareMipPairs { s.mipPairSharing = true }
+        s.tiling = tiling
         return s
     }
 }
@@ -188,6 +200,7 @@ func train(folder: URL, output: URL, _ o: TrainOptions) throws -> MaterialRecord
     let target = try loadMaterial(folder, o)
     var settings = o.settings(size: target.size)
     try fitSize(target: target, settings: &settings, o)
+    print("Memory \(TrainingMemoryPlan(target: target, settings: settings).summary)")
     let trainer = try NeuralTextureTrainer(target: target, settings: settings)
     print("Training \(target.size)x\(target.size), \(target.layout.roles.count) channels (\(target.outputs) outputs), \(settings.density.title) \(settings.density.detail), \(settings.steps) steps x \(settings.batch) on \(trainer.backendName)")
     let started = Date()
@@ -206,6 +219,10 @@ func train(folder: URL, output: URL, _ o: TrainOptions) throws -> MaterialRecord
     print("Wrote \(output.path) (\(format(bytes: model.payloadBytes)), \(fixed(model.bitsPerTexel)) bits per texel for all channels) in \(fixed(seconds, 1)) s")
     printReport(report, mips: 4)
     print("  mean mip-0 PSNR \(fixed(report.meanPSNR(), 2)) dB")
+    if model.sharesMipPairs {
+        let stored = QualityReport.measure(model: model.materializingSharedGrids(), against: target)
+        print("  shared mip-pair grids: the .ntex file holds them resampled per mip (mip 1 PSNR \(fixed(stored.meanPSNR(mip: 1), 2)) dB against \(fixed(report.meanPSNR(mip: 1), 2)) dB shared); --bc-latents stores them exactly")
+    }
     var baselines: [BlockCompressionBaseline] = []
     if o.compare {
         for codec in BlockCompressionBaseline.Codec.allCases {

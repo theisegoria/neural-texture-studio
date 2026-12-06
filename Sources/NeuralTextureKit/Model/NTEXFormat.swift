@@ -48,7 +48,10 @@ public enum NTEXFormat {
         }
     }
 
+    /// Encodes a model. A model trained with mip-pair sharing is first resampled to one grid pair per
+    /// mip (`materializingSharedGrids()`), the only layout `.ntex` 1.x has; `.ntexbc` stores it exactly.
     public static func encode(_ model: NeuralTextureModel) -> Data {
+        let model = model.hasPerMipGrids ? model : model.materializingSharedGrids()
         var w = ByteWriter()
         let name = Array(model.name.utf8.prefix(1024))
         w.bytes(magic); w.u16(majorVersion); w.u16(minorVersion(for: model.layout))

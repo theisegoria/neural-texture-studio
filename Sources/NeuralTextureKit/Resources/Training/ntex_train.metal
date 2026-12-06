@@ -38,7 +38,9 @@ kernel void ntex_prepare_parameters(constant NTEXTrainStep &k [[buffer(0)]],
     effective[i] = (k.quantized != 0 && isWeight[i] != 0) ? float(half(p)) : p;
 }
 
-/// Draws one texel per thread and writes its features, its target and its 8 latent corners.
+/// Draws one texel per thread and writes its features, its target and its 8 latent corners. The grid
+/// table maps (mip, kind) to a grid; with mip-pair sharing an odd mip's entries name the even mip's grids
+/// (and their quantization ranges, which the CPU computes identically for both entries).
 kernel void ntex_gather(constant NTEXTrainStep &k [[buffer(0)]],
                         device const float *latents [[buffer(1)]],
                         device const float *rangeLo [[buffer(2)]],
@@ -46,12 +48,13 @@ kernel void ntex_gather(constant NTEXTrainStep &k [[buffer(0)]],
                         device const NTEXGrid *grids [[buffer(4)]],
                         device const float *mipCDF [[buffer(5)]],
                         device const float *texels [[buffer(6)]],
-                        device const uint *texelOffsets [[buffer(7)]],
+                        constant uint4 *windows [[buffer(7)]],
                         device float *features [[buffer(8)]],
                         device float *targets [[buffer(9)]],
                         device uint *cornerCells [[buffer(10)]],
                         device float *cornerWeights [[buffer(11)]],
                         device uint *sampleMips [[buffer(12)]],
+                        device uint2 *sampleTexels [[buffer(13)]],
                         uint s [[thread_position_in_grid]]) {
     if (s >= k.batch) return;
     ulong seed = ulong(k.seed.x) | (ulong(k.seed.y) << 32), step = ulong(k.stepSeed.x) | (ulong(k.stepSeed.y) << 32);
@@ -61,7 +64,11 @@ kernel void ntex_gather(constant NTEXTrainStep &k [[buffer(0)]],
     while (mip + 1 < k.mips && r >= mipCDF[mip]) ++mip;
     sampleMips[s] = mip;
     uint extent = k.size >> mip;
-    uint x = below(state, extent), y = below(state, extent);
+    // The mip's target window (originX, originY, side, offset): the whole mip, or the current tile's
+    // region of a paged mip. Unpaged, this is exactly below(extent).
+    uint4 window = windows[mip];
+    uint x = window.x + below(state, window.z), y = window.y + below(state, window.z);
+    sampleTexels[s] = uint2(x, y);
     float u = (float(x) + 0.5f) / float(extent), v = (float(y) + 0.5f) / float(extent);
     device float *row = features + s * k.features;
     float fx = 0, fy = 0;
@@ -98,7 +105,7 @@ kernel void ntex_gather(constant NTEXTrainStep &k [[buffer(0)]],
     row[16] = float(mip) / 16.0f;
     row[17] = sin(tau * fx); row[18] = cos(tau * fx); row[19] = sin(2 * tau * fx); row[20] = cos(2 * tau * fx);
     row[21] = sin(tau * fy); row[22] = cos(tau * fy); row[23] = sin(2 * tau * fy); row[24] = cos(2 * tau * fy);
-    device const float *src = texels + texelOffsets[mip] + (y * extent + x) * k.outputs;
+    device const float *src = texels + window.w + ((y - window.y) * window.z + (x - window.x)) * k.outputs;
     device float *t = targets + s * k.outputs;
     for (uint o = 0; o < k.outputs; ++o) t[o] = src[o];
 }

@@ -123,3 +123,9 @@ New minor versions only add meaning to reserved fields, to the flags or to role 
 that do not know them still decode correctly, or reject a channel whose role code they do not know.
 Minor 1 added role 9 (opacity); writers emit minor 0 for files without it. Any change to the layout or the decoding arithmetic bumps the major
 version.
+
+Mip-pair grid sharing (odd mips sampling the even mip's grids) is not a `.ntex` 1.x feature: it would
+change which grids are stored, and readers that accept any minor and ignore the flags would only meet
+it as a malformed grid table. It is stored in `.ntexbc` 1.1 (mip-paired codecs, see
+`NTEXBC_FORMAT.md`); a mip-shared model is written to `.ntex` after
+`NeuralTextureModel.materializingSharedGrids()` resamples its shared grids to every mip's own extent.

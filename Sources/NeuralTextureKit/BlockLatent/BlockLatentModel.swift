@@ -29,7 +29,8 @@ public enum LatentCodec: UInt32, CaseIterable, Codable, Sendable, Identifiable {
 /// `.ntex` format is unchanged.
 ///
 /// Grid A of every mip forms one mip chain and grid B another, each split into `codec.texturesPerGrid`
-/// textures of `channelsPerTexture` channels. Decoding texel (x, y) of mip m: the same wrap-bilinear
+/// textures of `channelsPerTexture` channels. A mip-paired model (trained with
+/// `TrainingSettings.mipPairSharing`) stores only the even mips' levels: odd mip 2k + 1 samples level 2k. Decoding texel (x, y) of mip m: the same wrap-bilinear
 /// footprint and features as `.ntex`, except the latent is `(Σ wⱼ tⱼ) · scale + offset`, with tⱼ the
 /// decoded unorm texel value (so hardware bilinear sampling computes the sum), then
 /// `h = silu(features · W0 + b0)`, `out = h · W1 + b1`.
@@ -53,29 +54,40 @@ public struct BlockLatentModel: Sendable {
     public var hiddenWidth: Int
     /// `[mip][0 = A, 1 = B]`.
     public private(set) var grids: [[Grid]]
-    /// Encoded texture levels `[texture][mip]`, textures ordered grid A's then grid B's, each holding
-    /// latent channels `t · channelsPerTexture ..< (t + 1) · channelsPerTexture`.
+    /// Encoded texture levels `[texture][stored level]`, textures ordered grid A's then grid B's, each
+    /// holding latent channels `t · channelsPerTexture ..< (t + 1) · channelsPerTexture`. Stored level j
+    /// is mip j, or mip 2j when the model is mip-paired.
     public private(set) var levels: [[[UInt8]]]
+    /// True when odd mips share the even mip's latent levels (`.ntexbc` minor 1, mip-paired codec code).
+    public private(set) var sharesMipPairs: Bool
     /// 25 -> hidden, hidden -> outputs.
     public var layers: [NeuralTextureModel.Layer]
 
     public var mips: Int { grids.count }
     public var outputs: Int { layout.outputs }
+    /// The mip whose latent level mip `mip` samples (itself, or the even mip below when paired).
+    public func latentMip(_ mip: Int) -> Int { sharesMipPairs ? mip & ~1 : mip }
+    /// Mips that have stored levels.
+    public static func storedMips(mips: Int, paired: Bool) -> [Int] { paired ? Array(stride(from: 0, to: mips, by: 2)) : Array(0..<mips) }
 
     /// Builds a model from encoded levels and decodes them for the CPU reference path.
     public init(name: String, size: Int, layout: ChannelLayout, aDivisor: Int, bDivisor: Int, codec: LatentCodec,
-                hiddenWidth: Int, scales: [[[Float]]], offsets: [[[Float]]], levels: [[[UInt8]]], layers: [NeuralTextureModel.Layer]) {
+                hiddenWidth: Int, scales: [[[Float]]], offsets: [[[Float]]], levels: [[[UInt8]]], layers: [NeuralTextureModel.Layer],
+                sharesMipPairs: Bool = false) {
         self.name = name; self.size = size; self.layout = layout; self.aDivisor = aDivisor; self.bDivisor = bDivisor
         self.codec = codec; self.hiddenWidth = hiddenWidth; self.levels = levels; self.layers = layers
+        self.sharesMipPairs = sharesMipPairs
         let mips = NeuralTextureModel.mipCount(forSize: size), perGrid = codec.texturesPerGrid, cpt = codec.channelsPerTexture
         var grids: [[Grid]] = []
         for m in 0..<mips {
+            if sharesMipPairs && m % 2 == 1 { grids.append(grids[m - 1]); continue }
+            let stored = sharesMipPairs ? m / 2 : m
             var pair: [Grid] = []
             for (kind, divisor) in [aDivisor, bDivisor].enumerated() {
                 let cells = NeuralTextureModel.cells(size: size, mip: m, divisor: divisor)
                 var unorm = [Float](repeating: 0, count: cells * cells * 8)
                 for t in 0..<perGrid {
-                    let values = Self.decodeLevel(levels[kind * perGrid + t][m], codec: codec, extent: cells)
+                    let values = Self.decodeLevel(levels[kind * perGrid + t][stored], codec: codec, extent: cells)
                     for i in 0..<cells * cells { for c in 0..<cpt { unorm[i * 8 + t * cpt + c] = values[i * cpt + c] } }
                 }
                 pair.append(Grid(cells: cells, scale: scales[m][kind], offset: offsets[m][kind], unorm: unorm))

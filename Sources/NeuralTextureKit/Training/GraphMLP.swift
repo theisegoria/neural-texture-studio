@@ -32,8 +32,10 @@ final class GraphMLP: MLPBackend {
     private let feeds: [MPSGraphTensor: MPSGraphTensorData]
     private let results: [MPSGraphTensor: MPSGraphTensorData]
 
-    init(shape s: NetworkShape, batch B: Int) throws {
-        guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { throw GPUTrainingError.unavailable }
+    init(shape s: NetworkShape, batch B: Int, device: MTLDevice? = nil, queue: MTLCommandQueue? = nil) throws {
+        guard let device = device ?? MTLCreateSystemDefaultDevice(), let queue = queue ?? device.makeCommandQueue() else {
+            throw GPUTrainingError.unavailable
+        }
         self.device = device; self.queue = queue; shape = s; batch = B
         func buffer(_ floats: Int) throws -> MTLBuffer {
             guard let b = device.makeBuffer(length: max(floats, 1) * 4, options: .storageModeShared) else { throw GPUTrainingError.allocation }

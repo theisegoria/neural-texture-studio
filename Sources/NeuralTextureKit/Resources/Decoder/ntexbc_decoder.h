@@ -19,6 +19,10 @@
  *     ntexbc_sample(&model, u, v, lod, texel);                            // any UV, trilinear across mips
  *
  * Channel roles and encodings are those of .ntex (see ntex_decoder.h and NTEX_FORMAT.md).
+ *
+ * Format 1.1 adds mip-paired files (codec codes 2 and 3): only the even mips' latent levels are stored,
+ * and odd mip 2k + 1 samples level 2k. `model.mip_pairs` is 1 for them; levels[t][2k + 1] aliases
+ * levels[t][2k], and ntexbc_latent_level() gives the level a mip samples.
  */
 #ifndef NTEXBC_DECODER_H
 #define NTEXBC_DECODER_H
@@ -48,8 +52,9 @@ enum {
     NTEXBC_ERROR_ALIGNMENT = 6
 };
 
-/* Latent codecs: RGBA8 (4 channels per texture) and BC5 (2 channels per texture). */
-enum { NTEXBC_CODEC_RGBA8 = 0, NTEXBC_CODEC_BC5 = 1 };
+/* Latent codecs: RGBA8 (4 channels per texture) and BC5 (2 channels per texture). The codec field adds
+ * NTEXBC_CODEC_MIP_PAIRS (format 1.1) when odd mips share the even mip's levels. */
+enum { NTEXBC_CODEC_RGBA8 = 0, NTEXBC_CODEC_BC5 = 1, NTEXBC_CODEC_MIP_PAIRS = 2 };
 
 typedef struct ntexbc_channel {
     uint8_t role, components, first_output, encoding;
@@ -64,6 +69,7 @@ typedef struct ntexbc_level {
 
 typedef struct ntexbc_model {
     uint32_t size, mips, codec, a_divisor, b_divisor, hidden, outputs, channel_count;
+    uint32_t mip_pairs;          /* 1 when odd mips sample the even mip's levels (codec field & 2) */
     uint32_t textures_per_grid, channels_per_texture;
     uint16_t version_major, version_minor;
     ntexbc_channel channels[NTEXBC_MAX_CHANNELS];
@@ -73,13 +79,16 @@ typedef struct ntexbc_model {
     const float *biases[2];
     float scale[NTEXBC_MAX_MIPS][2][NTEXBC_LATENT_CHANNELS];
     float offset[NTEXBC_MAX_MIPS][2][NTEXBC_LATENT_CHANNELS];
-    /* [texture][mip]; textures 0 ..< textures_per_grid hold grid A, the rest grid B. */
+    /* [texture][mip]; textures 0 ..< textures_per_grid hold grid A, the rest grid B. In mip-paired files
+     * the odd mips' entries alias the even mip below. */
     ntexbc_level levels[NTEXBC_MAX_TEXTURES][NTEXBC_MAX_MIPS];
 } ntexbc_model;
 
 /* Parses and validates (including the CRC-32) a .ntexbc file held in memory. The buffer must be
  * 4-byte aligned and outlive the model, whose pointers refer into it. Assumes a little-endian host. */
 int ntexbc_parse(const void *data, size_t bytes, ntexbc_model *model);
+/* The trained mip whose latent level `mip` samples: `mip`, or `mip & ~1` in mip-paired files. */
+uint32_t ntexbc_latent_level(const ntexbc_model *model, uint32_t mip);
 /* The decoded unorm value of one stored latent texel: grid kind 0 (A) or 1 (B), channel 0..7. */
 float ntexbc_latent_unorm(const ntexbc_model *model, int kind, uint32_t mip, uint32_t x, uint32_t y, int channel);
 /* Decodes texel (x, y) of trained mip `mip` (extent size >> mip) into out[0 .. outputs). */
@@ -155,7 +164,9 @@ int ntexbc_parse(const void *data, size_t bytes, ntexbc_model *m) {
     m->hidden = ntexbc__u32(b + 32); m->outputs = ntexbc__u32(b + 36);
     uint32_t layers = ntexbc__u32(b + 40);
     m->channel_count = ntexbc__u32(b + 44); m->name_length = ntexbc__u32(b + 48);
-    if (features != NTEXBC_FEATURES || layers != 2 || m->codec > NTEXBC_CODEC_BC5) return NTEXBC_ERROR_MALFORMED;
+    if (features != NTEXBC_FEATURES || layers != 2 || m->codec > (NTEXBC_CODEC_BC5 | NTEXBC_CODEC_MIP_PAIRS)) return NTEXBC_ERROR_MALFORMED;
+    m->mip_pairs = (m->codec & NTEXBC_CODEC_MIP_PAIRS) ? 1u : 0u;
+    m->codec &= 1u;
     if (m->size < 16 || m->size > 8192 || (m->size & (m->size - 1)) || m->mips == 0 || m->mips > NTEXBC_MAX_MIPS ||
         (m->size >> (m->mips - 1)) < 16) return NTEXBC_ERROR_MALFORMED;
     if (m->hidden == 0 || m->hidden > NTEXBC_MAX_HIDDEN || m->outputs == 0 || m->outputs > NTEXBC_MAX_OUTPUTS ||
@@ -190,7 +201,7 @@ int ntexbc_parse(const void *data, size_t bytes, ntexbc_model *m) {
         }
     for (uint32_t t = 0; t < 2 * m->textures_per_grid; ++t) {
         uint32_t divisor = t < m->textures_per_grid ? m->a_divisor : m->b_divisor;
-        for (uint32_t mip = 0; mip < m->mips; ++mip) {
+        for (uint32_t mip = 0; mip < m->mips; mip += m->mip_pairs ? 2u : 1u) {
             NTEXBC_NEED(8);
             ntexbc_level *level = &m->levels[t][mip];
             level->extent = ntexbc__u32(b + at); level->bytes = ntexbc__u32(b + at + 4); at += 8;
@@ -198,6 +209,7 @@ int ntexbc_parse(const void *data, size_t bytes, ntexbc_model *m) {
                 return NTEXBC_ERROR_MALFORMED;
             NTEXBC_NEED(level->bytes);
             level->data = b + at; level->data_offset = (uint32_t)at; at = ntexbc__pad4(at + level->bytes);
+            if (m->mip_pairs && mip + 1 < m->mips) m->levels[t][mip + 1] = *level;
         }
     }
 #undef NTEXBC_NEED
@@ -212,6 +224,8 @@ float ntexbc_bc4_value(uint32_t r0, uint32_t r1, uint32_t k) {
     if (k == 7) return 1.0f;
     return (float)((6 - k) * r0 + (k - 1) * r1) / (float)(5 * 255);
 }
+
+uint32_t ntexbc_latent_level(const ntexbc_model *m, uint32_t mip) { return m->mip_pairs ? (mip & ~1u) : mip; }
 
 float ntexbc_latent_unorm(const ntexbc_model *m, int kind, uint32_t mip, uint32_t x, uint32_t y, int channel) {
     uint32_t t = (uint32_t)kind * m->textures_per_grid + (uint32_t)channel / m->channels_per_texture;
@@ -230,8 +244,9 @@ static float ntexbc__silu(float x) { return x / (1.0f + expf(-x)); }
 
 void ntexbc_decode_uv(const ntexbc_model *m, uint32_t mip, float u, float v, float *out) {
     float in[NTEXBC_FEATURES], fx = 0.0f, fy = 0.0f;
+    const uint32_t level = ntexbc_latent_level(m, mip);
     for (int kind = 0; kind < 2; ++kind) {
-        int n = (int)ntexbc__cells(m->size, mip, kind == 0 ? m->a_divisor : m->b_divisor);
+        int n = (int)ntexbc__cells(m->size, level, kind == 0 ? m->a_divisor : m->b_divisor);
         float gx = u * (float)n - 0.5f, gy = v * (float)n - 0.5f;
         float x0 = floorf(gx), y0 = floorf(gy), tx = gx - x0, ty = gy - y0;
         if (kind == 0) { fx = tx; fy = ty; }
@@ -241,8 +256,8 @@ void ntexbc_decode_uv(const ntexbc_model *m, uint32_t mip, float u, float v, flo
         const float w[4] = {(1 - tx) * (1 - ty), tx * (1 - ty), (1 - tx) * ty, tx * ty};
         for (int c = 0; c < NTEXBC_LATENT_CHANNELS; ++c) {
             float s = 0.0f;   /* the bilinear sum of unorm texels, as a texture unit filters it */
-            for (int j = 0; j < 4; ++j) s += w[j] * ntexbc_latent_unorm(m, kind, mip, (uint32_t)cx[j], (uint32_t)cy[j], c);
-            in[kind * NTEXBC_LATENT_CHANNELS + c] = s * m->scale[mip][kind][c] + m->offset[mip][kind][c];
+            for (int j = 0; j < 4; ++j) s += w[j] * ntexbc_latent_unorm(m, kind, level, (uint32_t)cx[j], (uint32_t)cy[j], c);
+            in[kind * NTEXBC_LATENT_CHANNELS + c] = s * m->scale[level][kind][c] + m->offset[level][kind][c];
         }
     }
     const float tau = 6.28318530717958647692f;

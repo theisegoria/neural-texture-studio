@@ -32,6 +32,11 @@ public enum TrainingError: LocalizedError {
 /// steps see U8-quantized latents and half-precision weights with straight-through gradients, so the
 /// exported model decodes like the trained one. With the CPU backend the result is bit-exact for a
 /// fixed seed regardless of core count.
+///
+/// Memory: the trainer never copies the material's full mip chain. Targets live in one flat store
+/// (`TargetPager`): the whole chain for materials below 4096², and from 4096² up (or when
+/// `TrainingSettings.tiling` asks) only the coarse mips plus one tile of the fine mips, paged from the
+/// material's mip 0 as training moves from tile to tile. `TrainingMemoryPlan` estimates the total.
 public final class NeuralTextureTrainer {
     public let settings: TrainingSettings
     public let target: MaterialTarget
@@ -39,7 +44,10 @@ public final class NeuralTextureTrainer {
     public private(set) var step = 0
 
     private let shape: NetworkShape
-    private let mips: [MaterialTarget]
+    /// Extent of every trained mip.
+    private let mipSizes: [Int]
+    private let pager: TargetPager
+    private var currentTile = 0
     /// Latent grid table: per (mip, kind) the first cell and the extent.
     private let gridCells: [(first: Int, cells: Int)]
     private let cellCount: Int
@@ -63,7 +71,9 @@ public final class NeuralTextureTrainer {
     private let latentStorage, latentM, latentV, latentGradient: UnsafeMutablePointer<Float>
     private let rangeLo, rangeScale: UnsafeMutablePointer<Float>
     private let targetStorage: UnsafeMutablePointer<Float>
-    private let targetOffsets, gridFirst, gridExtent: UnsafeMutablePointer<Int>
+    /// Per mip: target window origin x, origin y, side and store offset (see `TargetWindow`).
+    private let targetWindows: UnsafeMutablePointer<Int>
+    private let gridFirst, gridExtent: UnsafeMutablePointer<Int>
     private let mipCDFStorage: UnsafeMutablePointer<Float>
     /// Per-sample corner cells (`batch * 8`, A corners then B) and their bilinear weights.
     private let cornerCells: UnsafeMutablePointer<Int32>, cornerWeights: UnsafeMutablePointer<Float>
@@ -71,6 +81,8 @@ public final class NeuralTextureTrainer {
     /// Per (chunk, partition) record counts, then write cursors, for the parallel bucketing.
     private let bucketHistogram: UnsafeMutablePointer<Int>
     private let cellStamp: UnsafeMutablePointer<Int32>
+    /// Per-sample drawn texel (x, y), for tests.
+    private let sampleTexels: UnsafeMutablePointer<Int32>
     private let latentCount: Int
     private static let chunks = 16
     private static let partitions = 16
@@ -85,23 +97,28 @@ public final class NeuralTextureTrainer {
         return "CPU · Accelerate"
     }
 
-    public init(target: MaterialTarget, settings: TrainingSettings) throws {
+    public convenience init(target: MaterialTarget, settings: TrainingSettings) throws {
+        try self.init(target: target, settings: settings, context: nil)
+    }
+
+    /// `context` holds the GPU library, pipelines and reusable buffers; nil uses
+    /// `GPUTrainingContext.shared()`. It is ignored by the CPU backend.
+    public init(target: MaterialTarget, settings: TrainingSettings, context: GPUTrainingContext?) throws {
         guard target.size >= NeuralTextureModel.minimumSize, target.size.nonzeroBitCount == 1, target.size <= MaterialImporter.maximumSize else {
             throw TrainingError.invalidTarget("the extent must be a power of two from 16 to 8192")
         }
         guard target.outputs > 0 else { throw TrainingError.invalidTarget("it has no channels") }
         guard target.texels.allSatisfy(\.isFinite) else { throw TrainingError.invalidTarget("it contains non-finite values") }
         guard settings.steps > 0, settings.batch > 0 else { throw TrainingError.invalidTarget("steps and batch must be positive") }
-        guard !(settings.sharesMipPairs && settings.backend.resolved == .gpu) else {
-            throw TrainingError.invalidTarget("mip-pair grid sharing is a CPU-backend prototype")
-        }
         self.settings = settings
         self.target = target
-        mips = target.mipChain()
+        mipSizes = (0..<NeuralTextureModel.mipCount(forSize: target.size)).map { target.size >> $0 }
         shape = NetworkShape(features: NeuralTextureModel.featureCount, hidden: settings.hiddenWidth, outputs: target.outputs)
+        pager = TargetPager(size: target.size, outputs: target.outputs,
+                            tile: TargetPager.tileSize(size: target.size, requested: settings.tiling), seed: settings.seed)
 
         // Mip draw distribution: texels^balance, at least 2% each.
-        var p = mips.map { pow(Double($0.size * $0.size), Double(settings.mipBalance)) }
+        var p = mipSizes.map { pow(Double($0 * $0), Double(settings.mipBalance)) }
         let sum = p.reduce(0, +)
         p = p.map { max($0 / sum, 0.02) }
         let total = p.reduce(0, +)
@@ -110,13 +127,13 @@ public final class NeuralTextureTrainer {
         cdf[cdf.count - 1] = 1
         mipCDFStorage = Self.allocate(cdf)
         baseMipProbabilities = p.map { $0 / total }
-        mipErrorSum = [Double](repeating: 0, count: mips.count); mipSampleCount = [Int](repeating: 0, count: mips.count)
+        mipErrorSum = [Double](repeating: 0, count: mipSizes.count); mipSampleCount = [Int](repeating: 0, count: mipSizes.count)
         outputErrorSum = [Double](repeating: 0, count: target.outputs)
 
         var cursor = 0
         var table: [(Int, Int)] = []
         let (aDiv, bDiv) = settings.density.divisors
-        for m in 0..<mips.count {
+        for m in 0..<mipSizes.count {
             for (kind, divisor) in [aDiv, bDiv].enumerated() {
                 // Mip-pair sharing: an odd mip samples the grids of the even mip below it.
                 if settings.sharesMipPairs && m % 2 == 1 { table.append(table[(m - 1) * 2 + kind]); continue }
@@ -128,8 +145,19 @@ public final class NeuralTextureTrainer {
         gridFirst = Self.allocate(table.map(\.0)); gridExtent = Self.allocate(table.map(\.1))
         cellCount = cursor
         latentCount = cursor * NeuralTextureModel.latentChannels
+        // The random stream draws every latent, then the weights (the latents go straight into their
+        // final storage: no temporary copy of the largest array).
         var rng = SplitMix64(seed: settings.seed ^ 0x6E74_6578_7472_6169)
-        let initialLatents = (0..<latentCount).map { _ in 0.1 * rng.normal() }
+        var cpuLatents: UnsafeMutablePointer<Float>?
+        if settings.backend.resolved != .gpu {
+            let p = UnsafeMutablePointer<Float>.allocate(capacity: max(latentCount, 1))
+            for i in 0..<latentCount { p[i] = 0.1 * rng.normal() }
+            cpuLatents = p
+        } else {
+            // The GPU latents are drawn into their buffer once it exists (the same stream, restarted);
+            // advance the stream past them here so the weights match the CPU path's.
+            for _ in 0..<latentCount { _ = rng.normal() }
+        }
         var params = [Float](repeating: 0, count: shape.parameterCount)
         for (l, dims) in shape.layers.enumerated() {
             let bound = 1 / Float(dims.inputs).squareRoot()
@@ -139,23 +167,22 @@ public final class NeuralTextureTrainer {
         parameterM = [Float](repeating: 0, count: params.count); parameterV = parameterM
         outputWeights = target.layout.entries.flatMap { e in Array(repeating: settings.weight(for: e.role), count: e.components) }
         userOutputWeights = outputWeights
-        var offsets: [Int] = [], flat: [Float] = []
-        for level in mips { offsets.append(flat.count); flat += level.texels }
-        targetOffsets = Self.allocate(offsets)
+        currentTile = pager.tile(forStep: 0)
+        targetWindows = Self.allocate(pager.windows(tile: currentTile).flatMap { [$0.originX, $0.originY, $0.side, $0.offset] })
+        sampleTexels = Self.allocate(repeating: 0, settings.batch * 2)
 
         backendKind = settings.backend.resolved
         if backendKind == .gpu {
             // The GPU owns the training state; the CPU-side pointers alias its shared buffers.
-            let netShape = shape, weights = outputWeights
-            let pipeline = try initialLatents.withUnsafeBufferPointer { lat in
-                try flat.withUnsafeBufferPointer { tex in
-                    try GPUTrainingPipeline(.init(shape: netShape, batch: settings.batch, size: target.size, latents: lat, cellCount: cursor,
-                                                  grids: table, mipCDF: cdf, texels: tex, texelOffsets: offsets, parameters: params,
-                                                  outputWeights: weights, seed: settings.seed))
-                }
-            }
+            let gpuContext = try context ?? GPUTrainingContext.shared()
+            let pipeline = try GPUTrainingPipeline(.init(shape: shape, batch: settings.batch, size: target.size, cellCount: cursor,
+                                                         grids: table, mipCDF: cdf, pager: pager, material: target.texels,
+                                                         parameters: params, outputWeights: outputWeights, seed: settings.seed),
+                                                   context: gpuContext)
             gpu = pipeline; backend = nil; ownsLatents = false
             latentStorage = pipeline.latents.contents().assumingMemoryBound(to: Float.self)
+            var stream = SplitMix64(seed: settings.seed ^ 0x6E74_6578_7472_6169)
+            for i in 0..<latentCount { latentStorage[i] = 0.1 * stream.normal() }
             rangeLo = pipeline.rangeLo.contents().assumingMemoryBound(to: Float.self)
             rangeScale = pipeline.rangeScale.contents().assumingMemoryBound(to: Float.self)
             latentM = Self.allocate(repeating: 0, 1); latentV = Self.allocate(repeating: 0, 1); latentGradient = Self.allocate(repeating: 0, 1)
@@ -166,11 +193,12 @@ public final class NeuralTextureTrainer {
             sampleMips = Self.allocate(repeating: 0, 1)
         } else {
             gpu = nil; backend = AccelerateMLP(shape: shape, batch: settings.batch); ownsLatents = true
-            latentStorage = Self.allocate(initialLatents)
+            latentStorage = cpuLatents!
             rangeLo = Self.allocate(repeating: 0, table.count * 8); rangeScale = Self.allocate(repeating: 1, table.count * 8)
             latentM = Self.allocate(repeating: 0, latentCount); latentV = Self.allocate(repeating: 0, latentCount)
             latentGradient = Self.allocate(repeating: 0, latentCount)
-            targetStorage = Self.allocate(flat)
+            targetStorage = Self.allocate(repeating: 0, pager.slotFloats)
+            pager.fillSlot(targetStorage, material: target.texels, tile: currentTile)
             cornerCells = Self.allocate(repeating: 0, settings.batch * 8)
             cornerWeights = Self.allocate(repeating: 0, settings.batch * 8)
             bucketRecords = Self.allocate(repeating: 0, settings.batch * 8)
@@ -183,8 +211,8 @@ public final class NeuralTextureTrainer {
     deinit {
         if ownsLatents { for p in [latentStorage, rangeLo, rangeScale] { p.deallocate() } }
         for p in [latentM, latentV, latentGradient, targetStorage, mipCDFStorage, cornerWeights] { p.deallocate() }
-        for p in [targetOffsets, gridFirst, gridExtent] { p.deallocate() }
-        for p in [cornerCells, bucketRecords, cellStamp, sampleMips] { p.deallocate() }
+        for p in [targetWindows, gridFirst, gridExtent] { p.deallocate() }
+        for p in [cornerCells, bucketRecords, cellStamp, sampleMips, sampleTexels] { p.deallocate() }
         bucketHistogram.deallocate()
     }
 
@@ -250,6 +278,7 @@ public final class NeuralTextureTrainer {
         }
         let backend = backend!
         if refreshRanges { updateRanges() }
+        pageTargets()
         gatherBatch(quantized: quantized)
         var effective = parameters
         if quantized {
@@ -272,13 +301,41 @@ public final class NeuralTextureTrainer {
 
     // MARK: Batch assembly
 
+    /// CPU path, paged materials: moves the target store to the tile of this step when it changes.
+    private func pageTargets() {
+        guard pager.isPaged, step % TargetPager.phaseSteps == 0 else { return }
+        let tile = pager.tile(forStep: step)
+        guard tile != currentTile else { return }
+        currentTile = tile
+        pager.fillTile(targetStorage, material: target.texels, tile: tile)
+        for (m, w) in pager.windows(tile: tile).enumerated() {
+            targetWindows[m * 4] = w.originX; targetWindows[m * 4 + 1] = w.originY
+            targetWindows[m * 4 + 2] = w.side; targetWindows[m * 4 + 3] = w.offset
+        }
+    }
+
+    /// Tests only: the mip and texel of every sample of the last gathered batch (CPU path).
+    var lastSamples: [(mip: Int, x: Int, y: Int)] {
+        (0..<settings.batch).map { (Int(sampleMips[$0]), Int(sampleTexels[2 * $0]), Int(sampleTexels[2 * $0 + 1])) }
+    }
+    /// Tests only: the targets and features of sample `s` of the last gathered batch (CPU path).
+    func lastSample(_ s: Int) -> (features: [Float], target: [Float]) {
+        (Array(UnsafeBufferPointer(start: backend!.features + s * shape.features, count: shape.features)),
+         Array(UnsafeBufferPointer(start: backend!.targets + s * shape.outputs, count: shape.outputs)))
+    }
+    /// Tests only: the GPU pipeline, when the GPU backend runs.
+    var gpuPipeline: GPUTrainingPipeline? { gpu }
+    var targetPager: TargetPager { pager }
+    var latentGrids: [(first: Int, cells: Int)] { gridCells }
+
     private func gatherBatch(quantized: Bool) {
         let B = settings.batch, F = shape.features, O = shape.outputs
         let features = UncheckedSendable(backend!.features), targets = UncheckedSendable(backend!.targets)
-        let seed = settings.seed, step = UInt64(self.step), size = target.size, mipCount = mips.count
+        let seed = settings.seed, step = UInt64(self.step), size = target.size, mipCount = mipSizes.count
         // Raw pointers only inside the parallel loop: touching Swift arrays there retains and releases
         // their storage per access, and the atomic refcount traffic serializes the threads.
-        let texels = UncheckedSendable(targetStorage), texelOffsets = UncheckedSendable(targetOffsets)
+        let texels = UncheckedSendable(targetStorage), windows = UncheckedSendable(targetWindows)
+        let texelOut = UncheckedSendable(sampleTexels)
         let first = UncheckedSendable(gridFirst), extents = UncheckedSendable(gridExtent)
         let cdf = UncheckedSendable(mipCDFStorage)
         let lo = UncheckedSendable(rangeLo), scale = UncheckedSendable(rangeScale)
@@ -294,7 +351,10 @@ public final class NeuralTextureTrainer {
                 while mip + 1 < mipCount && r >= cdf.value[mip] { mip += 1 }
                 mipOut.value[s] = Int32(mip)
                 let extent = size >> mip
-                let x = rng.below(extent), y = rng.below(extent)
+                // The mip's target window (the whole mip unless it is paged): below(side) == below(extent).
+                let w = windows.value + mip * 4
+                let x = w[0] + rng.below(w[2]), y = w[1] + rng.below(w[2])
+                texelOut.value[2 * s] = Int32(x); texelOut.value[2 * s + 1] = Int32(y)
                 let u = (Float(x) + 0.5) / Float(extent), v = (Float(y) + 0.5) / Float(extent)
                 let row = features.value + s * F
                 var fx: Float = 0, fy: Float = 0
@@ -322,7 +382,7 @@ public final class NeuralTextureTrainer {
                     for c in 0..<8 { row[kind * 8 + c] = acc[c] }
                 }
                 NeuralTextureModel.writeEncoding(mip: mip, fx: fx, fy: fy, into: row)
-                let src = texels.value + texelOffsets.value[mip] + (y * extent + x) * O, t = targets.value + s * O
+                let src = texels.value + w[3] + ((y - w[1]) * w[2] + (x - w[0])) * O, t = targets.value + s * O
                 t.update(from: src, count: O)
             }
         }
@@ -489,7 +549,7 @@ public final class NeuralTextureTrainer {
         }
         updateRanges()
         var grids: [[NeuralTextureModel.LatentGrid]] = []
-        for m in 0..<mips.count {
+        for m in 0..<mipSizes.count {
             var pair: [NeuralTextureModel.LatentGrid] = []
             for kind in 0..<2 {
                 let gi = m * 2 + kind, g = gridCells[gi]
