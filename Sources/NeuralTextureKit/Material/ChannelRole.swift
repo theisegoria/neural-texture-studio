@@ -385,12 +385,52 @@ public enum ChannelDetection {
     /// packed maps' components, then a base colour's varying alpha as opacity when no opacity map
     /// exists. A role is never claimed twice; later claimants stay unassigned for the user to choose.
     public static func scan(folder: URL) throws -> [ChannelSource] {
+        if let bundle = try materialBundleSources(folder: folder) { return bundle }
         let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
             .filter { imageExtensions.contains($0.pathExtension.lowercased()) }
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
         return assignRoles(files: files, hasAlpha: { TextureImage.hasAlphaChannel($0) },
                            varyingAlpha: { TextureImage.hasVaryingAlpha($0) },
                            distinctChannels: { TextureImage.hasDistinctColourChannels($0) })
+    }
+
+    /// A `.pbrmaterial` bundle (Material Lab's documented export: `manifest.json` with a `maps` object naming each
+    /// map's file) is read by its manifest instead of by file names: each role comes from its map, metalness from the
+    /// packed ORM's blue channel (its other channels repeat the AO and roughness maps), and a normal map recorded as
+    /// Y-down (`recipe.normal_y_down`) is flipped. Maps Neural Texture Studio has no role for (convexity, edge, slope)
+    /// are left out. Returns nil when the folder is not such a bundle, so `scan` falls back to file names.
+    public static func materialBundleSources(folder: URL) throws -> [ChannelSource]? {
+        let manifestURL = folder.appendingPathComponent("manifest.json")
+        guard let data = try? Data(contentsOf: manifestURL),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let maps = json["maps"] as? [String: Any] else { return nil }
+        func file(_ key: String) -> URL? {
+            let entry = maps[key]
+            let name = (entry as? String) ?? ((entry as? [String: Any])?["file"] as? String) ?? ((entry as? [String: Any])?["filename"] as? String)
+            guard let name, !name.contains("/"), !name.hasPrefix(".") else { return nil }
+            let url = folder.appendingPathComponent(name)
+            return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        }
+        let recipe = json["recipe"] as? [String: Any]
+        let yDown = (recipe?["normal_y_down"] as? Bool) ?? false
+        let roles: [(String, ChannelRole)] = [("albedo", .albedo), ("normal", .normal), ("roughness", .roughness), ("ao", .ambientOcclusion),
+                                              ("height", .height), ("bent_normal", .bentNormal), ("cavity", .cavity), ("emissive", .emissive)]
+        var sources: [ChannelSource] = []
+        for (key, role) in roles {
+            guard let url = file(key) else { continue }
+            var source = ChannelSource(url: url, role: role, flipGreen: role == .normal && yDown,
+                                       hasAlpha: role == .albedo && TextureImage.hasAlphaChannel(url))
+            if role.components == 1 { source.hasDistinctChannels = TextureImage.hasDistinctColourChannels(url) }
+            sources.append(source)
+        }
+        if let metallicURL = file("metallic") {
+            sources.append(ChannelSource(url: metallicURL, role: .metallic))
+        } else if let orm = file("orm") {
+            var components = Array(repeating: ComponentAssignment.unused, count: 4)
+            components[2] = ComponentAssignment(.metallic)
+            sources.append(ChannelSource(url: orm, role: nil, components: components, packedLayoutName: "ORM (metalness only)"))
+        }
+        return sources.isEmpty ? nil : sources
     }
 
     /// The role assignment behind `scan`, with alpha probes injectable for tests.
