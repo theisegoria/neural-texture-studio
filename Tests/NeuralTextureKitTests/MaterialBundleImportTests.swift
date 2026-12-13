@@ -62,6 +62,16 @@ import UniformTypeIdentifiers
         defer { try? FileManager.default.removeItem(at: folder) }
         let normal = try #require(try ChannelDetection.scan(folder: folder).first { $0.role == .normal })
         #expect(normal.flipGreen)
+        let bent = try #require(try ChannelDetection.scan(folder: folder).first { $0.role == .bentNormal })
+        #expect(bent.flipGreen)
+    }
+
+    @Test func yUpNormalsAreNotFlipped() throws {
+        let folder = try makeBundle(yDown: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let sources = try ChannelDetection.scan(folder: folder)
+        #expect(sources.contains { $0.role == .bentNormal })
+        #expect(!sources.contains { $0.flipGreen })
     }
 
     @Test func aSeparateMetallicMapWinsOverTheORM() throws {

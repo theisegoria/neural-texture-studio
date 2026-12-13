@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- **Material Lab bundles with DirectX normals**: when a bundle's recipe has `normal_y_down`, the bent normal's
+  green channel is now flipped on import together with the standard normal's (Material Lab writes both with
+  the same sign). Before this the bent normal was read with green inverted.
 - **Mip-pair grid sharing on the GPU and in a file**: `TrainingSettings.mipPairSharing` (CLI
   `--share-mip-pairs`, app: Share mip-pair grids) now trains on both backends. Shared models are stored
   exactly in `.ntexbc` 1.1, whose new mip-paired codec codes (2 = RGBA8, 3 = BC5) keep only the even mips'

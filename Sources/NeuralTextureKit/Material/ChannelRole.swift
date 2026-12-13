@@ -418,7 +418,8 @@ public enum ChannelDetection {
         var sources: [ChannelSource] = []
         for (key, role) in roles {
             guard let url = file(key) else { continue }
-            var source = ChannelSource(url: url, role: role, flipGreen: role == .normal && yDown,
+            // Material Lab writes the bent normal with the same green sign as the standard normal.
+            var source = ChannelSource(url: url, role: role, flipGreen: (role == .normal || role == .bentNormal) && yDown,
                                        hasAlpha: role == .albedo && TextureImage.hasAlphaChannel(url))
             if role.components == 1 { source.hasDistinctChannels = TextureImage.hasDistinctColourChannels(url) }
             sources.append(source)
