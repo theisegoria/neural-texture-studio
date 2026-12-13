@@ -53,3 +53,50 @@ extension BlockLatentModel {
         }
     }
 }
+
+extension BC5Codec.Interpolation {
+    private static let probeSource = """
+    #include <metal_stdlib>
+    using namespace metal;
+    kernel void ntexbc_probe(texture2d<float, access::read> t [[texture(0)]], device float2 *out [[buffer(0)]],
+                             uint2 g [[thread_position_in_grid]]) {
+        if (g.x >= t.get_width() || g.y >= t.get_height()) return;
+        out[g.y * t.get_width() + g.x] = t.read(g).rg;
+    }
+    """
+
+    /// The rule `device`'s texture unit follows when it decodes BC5, found by reading back four probe
+    /// blocks (both palette modes, every index). Returns nil when the device has no BC support or when
+    /// neither known rule reproduces every probe texel.
+    public static func probe(device: MTLDevice) throws -> BC5Codec.Interpolation? {
+        guard device.supportsBCTextureCompression else { return nil }
+        // Texel i of every block uses index i % 8. R and G carry different endpoint pairs.
+        var bits: UInt64 = 0
+        for i in 0..<16 { bits |= UInt64(i % 8) << (3 * UInt64(i)) }
+        let indices = (0..<6).map { UInt8(truncatingIfNeeded: bits >> (8 * UInt64($0))) }
+        let pairs: [(Int, Int)] = [(203, 55), (0, 1), (255, 0), (17, 240), (128, 127), (3, 250), (91, 12), (40, 41)]
+        var bytes: [UInt8] = []
+        for p in pairs { bytes += [UInt8(p.0), UInt8(p.1)] + indices }
+        let width = 16, height = 4
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bc5_rgUnorm, width: width, height: height, mipmapped: false)
+        descriptor.usage = .shaderRead; descriptor.storageMode = .shared
+        let library = try device.makeLibrary(source: probeSource, options: nil)
+        guard let function = library.makeFunction(name: "ntexbc_probe"), let texture = device.makeTexture(descriptor: descriptor),
+              let queue = device.makeCommandQueue(), let commands = queue.makeCommandBuffer(),
+              let encoder = commands.makeComputeCommandEncoder(),
+              let out = device.makeBuffer(length: width * height * 8, options: .storageModeShared) else { throw CocoaError(.featureUnsupported) }
+        let pipeline = try device.makeComputePipelineState(function: function)
+        bytes.withUnsafeBytes { texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: (width / 4) * BC5Codec.blockBytes) }
+        encoder.setComputePipelineState(pipeline)
+        encoder.setTexture(texture, index: 0); encoder.setBuffer(out, offset: 0, index: 0)
+        encoder.dispatchThreads(MTLSize(width: width, height: height, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 4, depth: 1))
+        encoder.endEncoding(); commands.commit(); commands.waitUntilCompleted()
+        let gpu = UnsafeBufferPointer(start: out.contents().assumingMemoryBound(to: SIMD2<Float>.self), count: width * height)
+        return BC5Codec.Interpolation.allCases.first { rule in
+            (0..<height).allSatisfy { y in (0..<width).allSatisfy { x in (0..<2).allSatisfy { c in
+                let (r0, r1) = pairs[(x / 4) * 2 + c]
+                return abs(gpu[y * width + x][c] - BC5Codec.paletteValue(r0, r1, (y * 4 + x % 4) % 8, interpolation: rule)) <= 1e-6
+            } } }
+        }
+    }
+}

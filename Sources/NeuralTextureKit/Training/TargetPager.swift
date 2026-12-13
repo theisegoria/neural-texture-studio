@@ -31,8 +31,10 @@ final class TargetPager {
     let pagedMips: Int
     /// Floats in one slot of the store.
     let slotFloats: Int
-    /// Steps between tile changes.
-    static let phaseSteps = 16
+    /// Steps between tile changes. Measured on the 64² fixture with 16 tiles (GPU, 800 steps): a dwell of
+    /// 16 steps reaches 29.4 dB, 4 steps 32.9 dB and 1 step 34.5 dB, against 36.3 dB unpaged. A refill of a
+    /// 1024² tile costs about one training step, so 4 keeps most of the quality for about a fifth more time.
+    static let phaseSteps = 4
     private let residentOffsets: [Int]   // per mip, valid for m >= pagedMips
     private let regionOffsets: [Int]     // per mip, valid for m < pagedMips
     private let seed: UInt64

@@ -72,7 +72,7 @@ enum SharedTrained {
         let tiles = (0..<phases).map { pager.tile(forStep: $0 * TargetPager.phaseSteps) }
         for round in 0..<3 { #expect(Set(tiles[round * 16..<(round + 1) * 16]) == Set(0..<16)) }
         #expect(tiles[0..<16] != tiles[16..<32], "rounds should be reshuffled")
-        #expect(pager.tile(forStep: 5) == pager.tile(forStep: 0))
+        #expect(pager.tile(forStep: TargetPager.phaseSteps - 1) == pager.tile(forStep: 0), "a tile holds for a whole dwell")
     }
 
     @Test func tileSizeRules() {
@@ -308,6 +308,8 @@ enum SharedTrained {
         let device = MTLCreateSystemDefaultDevice()!
         let model = Self.export.model
         guard device.supportsBCTextureCompression else { return }
+        let rule = try #require(try BC5Codec.Interpolation.probe(device: device), "unknown BC5 rule on \(device.name)")
+        let deviceModel = model.decodingBC5(with: rule)
         let library = try device.makeLibrary(source: try ReferenceDecoder.source("ntexbc_decode.metal"), options: nil)
         let file = BlockLatentFormat.encode(model), textures = try model.makeTextures(device: device)
         let fileBuffer = file.withUnsafeBytes { device.makeBuffer(bytes: $0.baseAddress!, length: file.count)! }
@@ -330,7 +332,7 @@ enum SharedTrained {
                 encoder.endEncoding(); commands.commit(); commands.waitUntilCompleted()
                 let gpu = UnsafeBufferPointer(start: out.contents().assumingMemoryBound(to: Float.self), count: count)
                 for (x, y) in [(0, 0), (extent / 3, extent - 1), (extent - 1, extent / 2)] {
-                    let reference = model.decodeTexel(mip: mip, x: x, y: y)
+                    let reference = deviceModel.decodeTexel(mip: mip, x: x, y: y)
                     for k in 0..<model.outputs {
                         #expect(abs(gpu[(y * extent + x) * model.outputs + k] - reference[k]) < tolerance, "\(kernel) mip \(mip)")
                     }

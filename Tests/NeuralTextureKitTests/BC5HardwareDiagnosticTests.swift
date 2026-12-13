@@ -57,6 +57,10 @@ import Testing
         Rule(name: "bc7-weights-trunc") { r0, r1, k in
             endpointsOrConstants(r0, r1, k) ?? { let w = bc7Weight(r0, r1, k); return Float(((64 - w) * r0 + w * r1) >> 6) / 255 }()
         },
+        // 6-bit weights with the sum kept at full precision (no rounding back to 8 bits).
+        Rule(name: "weights64-unrounded") { r0, r1, k in
+            endpointsOrConstants(r0, r1, k) ?? { let w = bc7Weight(r0, r1, k); return Float((64 - w) * r0 + w * r1) / (64 * 255) }()
+        },
     ]
 
     static let kernelSource = """

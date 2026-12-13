@@ -122,6 +122,30 @@ enum BlockExports {
         }
     }
 
+    /// An Apple silicon texture unit interpolates BC5 palettes with 6-bit weights (see BC5Codec.Interpolation).
+    /// The decoder is fitted to exactly decoded latents; fed the texture unit's values instead it loses
+    /// nothing measurable (39.03 dB exact against 39.06 dB on this fixture). CPU only.
+    @Test func textureUnitInterpolationDoesNotCostQuality() {
+        let chain = Trained.target.mipChain(), model = BlockExports.bc5.model
+        let exact = QualityReport.measure(decoded: model.decodeChain(), against: chain).meanPSNR(mip: 0)
+        let unit = QualityReport.measure(decoded: model.decodingBC5(with: .sixBitWeights).decodeChain(), against: chain).meanPSNR(mip: 0)
+        print("BC5RULE decode=exact \(exact) dB; decode=sixBitWeights \(unit) dB")
+        #expect(exact == BlockExports.bc5.report.meanPSNR(mip: 0))
+        #expect(abs(unit - exact) < 0.25)
+        #expect(BlockExports.rgba8.model.decodingBC5(with: .sixBitWeights).grids == BlockExports.rgba8.model.grids)
+    }
+
+    /// The two palette rules agree on the endpoints and constants and differ by at most 1.71/255 between.
+    @Test func sixBitWeightsStayWithinTheMeasuredBound() {
+        var worst: Float = 0
+        for r0 in 0..<256 { for r1 in 0..<256 { for k in 0..<8 {
+            let d = abs(BC5Codec.paletteValue(r0, r1, k) - BC5Codec.paletteValue(r0, r1, k, interpolation: .sixBitWeights)) * 255
+            if k < 2 || (r0 <= r1 && k >= 6) { #expect(d == 0) }
+            worst = max(worst, d)
+        } } }
+        #expect(worst > 1.70 && worst < 1.72, "max difference \(worst)/255")
+    }
+
     /// The one-hidden-layer decoder stays close to the two-layer .ntex model. This smooth synthetic
     /// material sits at 43 dB, where BC5's latent error shows most (39 dB after a 1,200-step export); on
     /// the WornPanels sample the BC5 export matches the .ntex model (see BenchmarkTests).
@@ -144,6 +168,9 @@ enum BlockExports {
         let device = MTLCreateSystemDefaultDevice()!
         for model in [BlockExports.bc5.model, BlockExports.rgba8.model] where model.codec == .rgba8 || device.supportsBCTextureCompression {
             let library = try device.makeLibrary(source: try ReferenceDecoder.source("ntexbc_decode.metal"), options: nil)
+            // read() returns the texture unit's own BC5 decode, so the reference uses the rule this device follows.
+            let rule = try #require(try BC5Codec.Interpolation.probe(device: device), "unknown BC5 rule on \(device.name)")
+            let deviceModel = model.decodingBC5(with: rule)
             let file = BlockLatentFormat.encode(model)
             let textures = try model.makeTextures(device: device)
             let fileBuffer = file.withUnsafeBytes { device.makeBuffer(bytes: $0.baseAddress!, length: file.count)! }
@@ -165,7 +192,7 @@ enum BlockExports {
                     encoder.endEncoding(); commands.commit(); commands.waitUntilCompleted()
                     let gpu = UnsafeBufferPointer(start: out.contents().assumingMemoryBound(to: Float.self), count: count)
                     for (x, y) in [(0, 0), (extent / 3, extent - 1), (extent - 1, extent / 2)] {
-                        let reference = model.decodeTexel(mip: mip, x: x, y: y)
+                        let reference = deviceModel.decodeTexel(mip: mip, x: x, y: y)
                         for o in 0..<model.outputs {
                             #expect(abs(gpu[(y * extent + x) * model.outputs + o] - reference[o]) < tolerance, "\(kernel) \(model.codec) mip \(mip)")
                         }

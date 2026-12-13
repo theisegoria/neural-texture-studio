@@ -98,11 +98,32 @@ public struct BlockLatentModel: Sendable {
     }
 
     /// Decodes one stored level to `extent² × channelsPerTexture` unorm floats, texel-major.
-    public static func decodeLevel(_ bytes: [UInt8], codec: LatentCodec, extent: Int) -> [Float] {
+    public static func decodeLevel(_ bytes: [UInt8], codec: LatentCodec, extent: Int,
+                                   interpolation: BC5Codec.Interpolation = .exact) -> [Float] {
         switch codec {
         case .rgba8: bytes.map { Float($0) / 255 }
-        case .bc5: BC5Codec.decode(bytes, extent: extent)
+        case .bc5: BC5Codec.decode(bytes, extent: extent, interpolation: interpolation)
         }
+    }
+
+    /// The same model with its BC5 latents decoded by `interpolation`: what a texture unit that follows
+    /// that rule feeds the decoder. The stored bytes are unchanged; an RGBA8 model is returned as it is.
+    public func decodingBC5(with interpolation: BC5Codec.Interpolation) -> BlockLatentModel {
+        guard codec == .bc5 else { return self }
+        var copy = self
+        let perGrid = codec.texturesPerGrid, cpt = codec.channelsPerTexture
+        for m in 0..<mips {
+            if sharesMipPairs && m % 2 == 1 { copy.grids[m] = copy.grids[m - 1]; continue }
+            let stored = sharesMipPairs ? m / 2 : m
+            for kind in 0..<2 {
+                let cells = grids[m][kind].cells
+                for t in 0..<perGrid {
+                    let values = Self.decodeLevel(levels[kind * perGrid + t][stored], codec: codec, extent: cells, interpolation: interpolation)
+                    for i in 0..<cells * cells { for c in 0..<cpt { copy.grids[m][kind].unorm[i * 8 + t * cpt + c] = values[i * cpt + c] } }
+                }
+            }
+        }
+        return copy
     }
 
     /// Encodes one grid level (`cells² × 8` unorm bytes) into the codec's textures for that level.

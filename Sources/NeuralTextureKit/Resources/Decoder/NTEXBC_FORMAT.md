@@ -36,8 +36,9 @@ Studio writes it for models trained with `TrainingSettings.mipPairSharing`.
 
 Every latent grid has 8 channels, so it takes 2 RGBA8 textures or 4 BC5 textures. RGBA8 suits
 engines that block-compress with their own encoder (the decoder was then fitted to 8-bit latents,
-not to that encoder's output). BC5 is decoded identically by every conforming texture unit, so the
-decoder is fitted to exactly what the GPU returns.
+not to that encoder's output). BC5 needs no second encoder: the decoder is fitted to the reference
+decode of the stored blocks. A texture unit may interpolate the palette at its own precision (see
+below); on the fixture measured so far that changes the decoded material by less than 0.1 dB.
 
 ## Layout
 
@@ -97,8 +98,21 @@ r0 <= r1:  k = 2..5: t = ((6 - k) r0 + (k - 1) r1) / (5 * 255);  k = 6: t = 0;  
 ```
 
 Each fraction is one f32 division of exact integers, so conforming CPU decoders agree bit for bit.
-GPU texture units may decode BC5 at a different internal precision, so compare GPU output against
-the reference with a tolerance (the kit's GPU test uses 2e-3 on decoded outputs for the exact path).
+GPU texture units may decode BC5 at a different internal precision. Apple silicon (measured on an M5,
+every endpoint pair and index) interpolates with 6-bit weights and keeps the sum unrounded:
+
+```
+value = ((64 - w) * r0 + w * r1) / (64 * 255)
+w = 9, 18, 27, 37, 46, 55   for k = 2...7 when r0 > r1
+w = 13, 26, 38, 51          for k = 2...5 when r0 <= r1
+```
+
+Endpoints and the constants 0 and 1 are unchanged; interpolated entries differ from the reference by
+up to 1.71/255. To check a GPU decoder, decode the reference latents with the device's own rule and
+compare decoded outputs to 2e-3: NeuralTextureKit has `BC5Codec.Interpolation` (`exact`,
+`sixBitWeights`), `BC5Codec.Interpolation.probe(device:)` and `BlockLatentModel.decodingBC5(with:)`
+for this. On the 64² test material the BC5 export decodes to 39.03 dB with the reference rule and
+39.06 dB with the 6-bit rule.
 
 ## Decoding a texel
 

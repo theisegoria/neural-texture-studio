@@ -19,8 +19,9 @@
 // latent levels: odd mip 2k + 1 samples level 2k (its extent and its dequantisation entry) and keeps its
 // own mip index in the feature encoding. Odd texture levels are left unused.
 //
-// The exact path reproduces the CPU reference (ntexbc_decoder.h) to within float rounding of the
-// texture unit's BC5 decode. The sampled path filters with the texture unit's own weight precision,
+// The exact path reproduces the CPU reference (ntexbc_decoder.h) arithmetic on the texels the texture
+// unit returns. For BC5 those can differ from the reference decode by up to 1.71/255 (Apple silicon
+// interpolates the palette with 6-bit weights; see NTEXBC_FORMAT.md). The sampled path filters with the texture unit's own weight precision,
 // which differs from the reference by up to about 1/256 of a texel step; both decode the same model.
 // This decoder supports hidden widths up to 64 and up to 32 outputs.
 #include <metal_stdlib>

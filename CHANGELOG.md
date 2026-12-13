@@ -23,6 +23,15 @@
   and pools the network graphs and unified-memory buffers, so a batch (app queue or `neural-texture batch`)
   reuses them material after material; the app releases the pool when its queue empties.
 
+- **Metal `.ntexbc` decoder checked on the GPU**: the exact and sampled kernels match the Swift reference
+  for RGBA8 and BC5, unpaired and mip-paired files (M5). The first run failed on BC5 because the texture
+  unit interpolates palettes with 6-bit weights (up to 1.71/255 from the exact fractions); the shader was
+  right. `BC5Codec.Interpolation`, a device probe and `BlockLatentModel.decodingBC5(with:)` model that rule,
+  `NTEXBC_FORMAT.md` documents it, and on the test material it changes decoded quality by under 0.1 dB.
+- **Paged training keeps up better**: the tile changes every 4 steps, not every 16. On the 64² fixture
+  with 16 tiles (800 steps) that is 32.9 dB against 29.4 dB; unpaged reaches 36.3 dB. A full 4096² run has
+  not been timed with the new schedule.
+
 ## 1.2.0 — prepared 7 December 2026 (not yet released or notarized)
 - **Block-compressed latent export (`.ntexbc` 1.0)**: a new, separately versioned container (the `.ntex` 1.x
   format is unchanged). The latents become ordinary mipmapped textures, BC5 (8 bits per texel) or RGBA8 for an
@@ -31,7 +40,7 @@
   (`ntexbc_decode.metal`, exact and hardware-sampled paths), with `NTEXBC_FORMAT.md`. On the WornPanels sample at
   256² a BC5 file is about half the size of the `.ntex` (14.1 against 27.3 bits per texel) at similar PSNR.
   CLI: `train --bc-latents bc5|rgba8`, `export-bc`, and `inspect` reads `.ntexbc`; app: Export Block-Compressed
-  Latents (Shift-Command-E). The Metal decoder compiles; its GPU parity test is still to be run.
+  Latents (Shift-Command-E). The Metal decoder's GPU parity test was first run on 13 December (see Unreleased).
 - **Faster CPU training, still bit-exact**: the scatter bucketing is a parallel counting sort and the
   network's element-wise passes run in parallel with their serial arithmetic order, about 1.5x on a base M5
   (same model bytes for the same seed).
