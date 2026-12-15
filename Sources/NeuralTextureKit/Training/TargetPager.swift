@@ -34,7 +34,7 @@ final class TargetPager {
     /// Steps between tile changes. Measured on the 64² fixture with 16 tiles (GPU, 800 steps): a dwell of
     /// 16 steps reaches 29.4 dB, 4 steps 32.9 dB and 1 step 34.5 dB, against 36.3 dB unpaged. A refill of a
     /// 1024² tile costs about one training step, so 4 keeps most of the quality for about a fifth more time.
-    static let phaseSteps = 4
+    let phaseSteps: Int
     private let residentOffsets: [Int]   // per mip, valid for m >= pagedMips
     private let regionOffsets: [Int]     // per mip, valid for m < pagedMips
     private let seed: UInt64
@@ -71,7 +71,8 @@ final class TargetPager {
         return texels * outputs
     }
 
-    init(size: Int, outputs: Int, tile: Int?, seed: UInt64) {
+    init(size: Int, outputs: Int, tile: Int?, seed: UInt64, tileSteps: TrainingSettings.TileSteps = .four) {
+        phaseSteps = tileSteps.rawValue
         self.size = size; self.outputs = outputs; self.tile = tile; self.seed = seed
         let mips = NeuralTextureModel.mipCount(forSize: size)
         self.mips = mips
@@ -100,7 +101,7 @@ final class TargetPager {
     /// each tile once, in an order drawn from the seed.
     func tile(forStep step: Int) -> Int {
         guard isPaged else { return 0 }
-        let phase = step / Self.phaseSteps, round = phase / tileCount
+        let phase = step / phaseSteps, round = phase / tileCount
         var order = Array(0..<tileCount)
         var rng = SplitMix64(seed: seed ^ 0x7469_6C65_6F72_6465 &+ UInt64(round) &* 0x9E37_79B9_7F4A_7C15)
         for i in stride(from: order.count - 1, to: 0, by: -1) { order.swapAt(i, rng.below(i + 1)) }

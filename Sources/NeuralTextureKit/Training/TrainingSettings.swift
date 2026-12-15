@@ -59,6 +59,13 @@ public struct TrainingSettings: Codable, Sendable, Hashable {
     /// to a power of two (at least size / 16). Paging bounds the trainer's own target memory to the
     /// coarse mips plus two tiles; see `TrainingMemoryPlan`.
     public var tiling: Int?
+    /// Number of consecutive training steps spent on a tile before the next seeded draw.
+    /// Absent in older saved projects. The default retains the four-step schedule.
+    public enum TileSteps: Int, CaseIterable, Codable, Sendable, Hashable {
+        case one = 1, two = 2, four = 4
+    }
+    public var tileSteps: TileSteps?
+    public var stepsPerTile: TileSteps { tileSteps ?? .four }
     public var backend: TrainingBackend = .automatic
 
     public init() {}

@@ -66,13 +66,52 @@ enum SharedTrained {
         }
     }
 
-    @Test func tileScheduleVisitsEveryTileEachRound() {
-        let pager = TargetPager(size: 64, outputs: 1, tile: 16, seed: 9)
+    @Test(arguments: TrainingSettings.TileSteps.allCases)
+    func tileScheduleVisitsEveryTileEachRound(dwell: TrainingSettings.TileSteps) {
+        let pager = TargetPager(size: 64, outputs: 1, tile: 16, seed: 9, tileSteps: dwell)
+        let previous = TargetPager(size: 64, outputs: 1, tile: 16, seed: 9)
+        #expect(previous.phaseSteps == 4 && pager.phaseSteps == dwell.rawValue)
         let phases = pager.tileCount * 3
-        let tiles = (0..<phases).map { pager.tile(forStep: $0 * TargetPager.phaseSteps) }
+        let tiles = (0..<phases).map { pager.tile(forStep: $0 * dwell.rawValue) }
         for round in 0..<3 { #expect(Set(tiles[round * 16..<(round + 1) * 16]) == Set(0..<16)) }
         #expect(tiles[0..<16] != tiles[16..<32], "rounds should be reshuffled")
-        #expect(pager.tile(forStep: TargetPager.phaseSteps - 1) == pager.tile(forStep: 0), "a tile holds for a whole dwell")
+        for step in 0..<(phases * dwell.rawValue) {
+            let phase = step / dwell.rawValue
+            #expect(pager.tile(forStep: step) == previous.tile(forStep: phase * 4))
+        }
+    }
+
+    @Test func legacySettingsKeepTheExistingSchedule() throws {
+        let encoded = try JSONEncoder().encode(TrainingSettings())
+        let legacy = try JSONDecoder().decode(TrainingSettings.self, from: encoded)
+        #expect(legacy.tileSteps == nil && legacy.stepsPerTile == .four)
+        for dwell in TrainingSettings.TileSteps.allCases {
+            var settings = legacy
+            settings.tileSteps = dwell
+            let roundTrip = try JSONDecoder().decode(TrainingSettings.self, from: JSONEncoder().encode(settings))
+            #expect(roundTrip.tileSteps == dwell)
+        }
+        for value in [-1, 0, 3, 5, 16] {
+            #expect(TrainingSettings.TileSteps(rawValue: value) == nil)
+        }
+    }
+
+    @Test func dwellIsIgnoredWhenUnpagedAndFourRetainsTheDefaultBytes() throws {
+        func bytes(tile: Int, dwell: TrainingSettings.TileSteps?) throws -> Data {
+            var settings = cpuSettings(steps: 18)
+            settings.batch = 1024
+            settings.tiling = tile
+            settings.tileSteps = dwell
+            let model = try NeuralTextureTrainer(target: Self.target, settings: settings).train()
+            return NTEXFormat.encode(model)
+        }
+        let plain = try bytes(tile: 0, dwell: nil)
+        let paged = try bytes(tile: 16, dwell: nil)
+        #expect(try bytes(tile: 0, dwell: .one) == plain)
+        #expect(try bytes(tile: 16, dwell: .four) == paged)
+        let fast = try bytes(tile: 16, dwell: .one)
+        #expect(fast != paged)
+        #expect(try bytes(tile: 16, dwell: .one) == fast)
     }
 
     @Test func tileSizeRules() {
@@ -87,10 +126,13 @@ enum SharedTrained {
 
     /// The CPU path with paging: every drawn sample of a paged mip lies inside the current tile, and its
     /// target is the mip chain's value at that texel.
-    @Test func pagedCPUGatherReadsTheMipChain() throws {
-        var settings = cpuSettings(steps: 3 * TargetPager.phaseSteps + 1, seed: 5)
+    @Test(arguments: TrainingSettings.TileSteps.allCases)
+    func pagedCPUGatherReadsTheMipChain(dwell: TrainingSettings.TileSteps) throws {
+        var settings = cpuSettings(steps: 3 * dwell.rawValue + 1, seed: 5)
+        settings.tileSteps = dwell
         settings.tiling = 16; settings.batch = 1024
         let trainer = try NeuralTextureTrainer(target: Self.target, settings: settings)
+        #expect(trainer.targetPager.phaseSteps == dwell.rawValue)
         _ = try trainer.train(reportEvery: 1000)
         let chain = Self.target.mipChain(), o = Self.target.outputs
         let windows = trainer.targetPager.windows(tile: trainer.targetPager.tile(forStep: settings.steps - 1))
@@ -233,6 +275,43 @@ enum SharedTrained {
         #expect(context.counters.buffersReused >= context.counters.buffersCreated / 2)
     }
 
+    /// Exercise a full round and a reshuffle, including use of each double-buffered slot.
+    @Test(.enabled(if: gpuTestsEnabled), arguments: TrainingSettings.TileSteps.allCases)
+    func gpuPagingUsesTheSeededWindow(dwell: TrainingSettings.TileSteps) throws {
+        let target = TargetPagerTests.target, chain = target.mipChain()
+        var settings = cpuSettings(steps: 80, seed: 5)
+        settings.backend = .gpu
+        settings.batch = 1024
+        settings.tiling = 16
+        settings.tileSteps = dwell
+        let trainer = try NeuralTextureTrainer(target: target, settings: settings)
+        let pipeline = try #require(trainer.gpuPipeline)
+        let gradient = [Float](repeating: 0, count: settings.batch * NeuralTextureModel.featureCount)
+        let pager = TargetPager(size: target.size, outputs: target.outputs, tile: 16, seed: 5, tileSteps: dwell)
+        for step in 0..<(18 * dwell.rawValue) {
+            try pipeline.gatherAndScatterForTesting(step: step, quantized: false, featureGradient: gradient)
+            let windows = pager.windows(tile: pager.tile(forStep: step))
+            let mips = pipeline.sampleMips.contents().assumingMemoryBound(to: UInt32.self)
+            let texels = pipeline.sampleTexels.contents().assumingMemoryBound(to: SIMD2<UInt32>.self)
+            let values = pipeline.network.targetBuffer.contents().assumingMemoryBound(to: Float.self)
+            var fine = false
+            for sample in 0..<settings.batch {
+                let mip = Int(mips[sample]), x = Int(texels[sample].x), y = Int(texels[sample].y)
+                guard windows.indices.contains(mip) else { Issue.record("Invalid mip at step \(step)"); return }
+                let w = windows[mip]
+                fine = fine || mip < pager.pagedMips
+                guard (w.originX..<(w.originX + w.side)).contains(x), (w.originY..<(w.originY + w.side)).contains(y) else {
+                    Issue.record("Wrong GPU tile at step \(step), mip \(mip)"); return
+                }
+                let start = (y * chain[mip].size + x) * target.outputs
+                for k in 0..<target.outputs where values[sample * target.outputs + k] != chain[mip].texels[start + k] {
+                    Issue.record("Stale target slot at step \(step), sample \(sample)"); return
+                }
+            }
+            #expect(fine)
+        }
+    }
+
     /// A paged GPU run (tiles of 16 on the 64² material) trains. GPU: run under the lock.
     @Test(.enabled(if: gpuTestsEnabled))
     func gpuPagedTrainingConverges() throws {
@@ -337,6 +416,71 @@ enum SharedTrained {
                         #expect(abs(gpu[(y * extent + x) * model.outputs + k] - reference[k]) < tolerance, "\(kernel) mip \(mip)")
                     }
                 }
+            }
+        }
+    }
+}
+
+/// Explicit, long-running comparison. Run this suite in isolation and choose one backend.
+@Suite(.serialized) struct PagingQuality4KTests {
+    private struct Result: Encodable {
+        let backend: String
+        let size: Int, materialSeed: UInt64, seed: UInt64, steps: Int, batch: Int
+        let tileSize: Int, stepsPerTile: Int, plannedTargetBytes: Int, plannedTotalBytes: Int
+        let trainingSeconds: Double, samplesPerSecond: Double, modelBytes: Int
+        let meanMip0DB: Double, meanMip1DB: Double, mip0DBByRole: [String: Double]
+        let deltaVsUnpagedDB: Double, deltaVsFourStepsDB: Double?
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["NTEX_PAGING_4K"] != nil))
+    func matchedTileCadence() throws {
+        let choice = try #require(ProcessInfo.processInfo.environment["NTEX_PAGING_4K"])
+        let backend = try #require(TrainingBackend(rawValue: choice))
+        try #require(backend == .cpu || backend == .gpu, "Choose cpu or gpu explicitly")
+        if backend == .gpu { try #require(gpuTestsEnabled, "GPU checks are disabled or unavailable") }
+        let size = 4096, materialSeed: UInt64 = 7
+        var base = TrainingSettings(density: .quality, quality: .preview, size: size, backend: backend)
+        base.seed = 3
+        base.batch = 32_768
+        base.steps = 16_640 // 260 complete four-step rounds, identically many samples in every arm.
+        base.tiling = 0
+        let full = TrainingMemoryPlan(size: size, outputs: 17, settings: base)
+        try #require(full.fits(), "Unpaged comparison exceeds the planned memory allowance")
+        let target = DemoMaterial.target(size: size, seed: materialSeed)
+        try #require(target.outputs == 17 && target.size == size)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        var unpaged: Double?, four: Double?
+        // A fresh context per arm releases the previous run's target buffers before the next allocation.
+        // Time only train(), with the trainer already initialized, matching the CLI's measurement.
+        for dwell in [nil, .four, .two, .one] as [TrainingSettings.TileSteps?] {
+            try autoreleasepool {
+                var settings = base
+                settings.tiling = dwell == nil ? 0 : 1024
+                settings.tileSteps = dwell
+                let plan = TrainingMemoryPlan(target: target, settings: settings)
+                let context = backend == .gpu ? try GPUTrainingContext() : nil
+                let trainer = try NeuralTextureTrainer(target: target, settings: settings, context: context)
+                let start = ProcessInfo.processInfo.systemUptime
+                let model = try trainer.train(reportEvery: 25)
+                let seconds = ProcessInfo.processInfo.systemUptime - start
+                try #require(seconds > 0 && trainer.step == settings.steps)
+                let report = QualityReport.measure(model: model, against: target)
+                let psnr = report.meanPSNR()
+                try #require(psnr.isFinite && report.mips.count >= 2)
+                if dwell == nil { unpaged = psnr }
+                if dwell == .four { four = psnr }
+                // The four-step delta is filled once its baseline has been measured.
+                let byRole = Dictionary(uniqueKeysWithValues: report.mips[0].map { ($0.key.rawValue, $0.value.psnr) })
+                let result = Result(backend: trainer.backendName, size: size, materialSeed: materialSeed, seed: settings.seed,
+                                    steps: settings.steps, batch: settings.batch, tileSize: plan.tileSize ?? 0,
+                                    stepsPerTile: dwell?.rawValue ?? 0, plannedTargetBytes: plan.targetBytes,
+                                    plannedTotalBytes: plan.totalBytes, trainingSeconds: seconds,
+                                    samplesPerSecond: Double(settings.steps * settings.batch) / seconds,
+                                    modelBytes: model.payloadBytes, meanMip0DB: psnr, meanMip1DB: report.meanPSNR(mip: 1),
+                                    mip0DBByRole: byRole, deltaVsUnpagedDB: psnr - (unpaged ?? psnr),
+                                    deltaVsFourStepsDB: four.map { psnr - $0 })
+                print("PAGING_4K " + String(decoding: try encoder.encode(result), as: UTF8.self))
             }
         }
     }

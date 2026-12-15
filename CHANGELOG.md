@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- **Steps per tile** is selectable in the app and with `--tile-steps 1|2|4` for training and batches.
+  The default remains four. The CPU and GPU use the same seeded tile order. Existing projects retain
+  their schedule and the texture file formats are unchanged. The opt-in [4K comparison](README.md#paged-training)
+  measures quality and throughput against both the four-step and unpaged schedules.
 - **Material Lab bundles with DirectX normals**: when a bundle's recipe has `normal_y_down`, the bent normal's
   green channel is now flipped on import together with the standard normal's (Material Lab writes both with
   the same sign). Before this the bent normal was read with green inverted.

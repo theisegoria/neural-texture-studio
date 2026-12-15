@@ -48,6 +48,9 @@ The app opens with the demo material, already trained, so you can compare at onc
 <p align="center"><img src="docs/images/05-lit-preview.png" width="900" alt="The lit preview: source and neural spheres side by side"></p>
 
 ## Download
+The source tree is marked **1.2.0**. This version is prepared for release. Publication and notarization
+remain pending. The [changelog](CHANGELOG.md) distinguishes the prepared build from later source changes.
+
 Get the DMG from [Releases](https://github.com/theisegoria/neural-texture-studio/releases/latest), open it and drag
 Neural Texture Studio to Applications. The `neural-texture` tool is in the DMG's *Command Line Tool* folder; copy the
 tool and the bundle next to it into a folder on your `PATH`. Requires macOS 27 on Apple silicon. Release builds are
@@ -80,6 +83,30 @@ neural-texture export-decoder MyEngine/ThirdParty/ntex
 preview|standard|thorough` the training length, `--backend gpu|cpu` the device, `--weight role=value` the channel
 emphasis, `--max-bytes 1M` / `--min-psnr 40` a size or quality target, and `--balance γ` the adaptive balance.
 `batch … --report-html report.html --report-csv report.csv` writes a library report.
+
+## Paged training
+
+At 4096 × 4096 and above, training keeps the coarse mips resident and rotates through 1024 × 1024 tiles
+of the fine mips. Each seeded round visits every tile. Choose **Steps per tile** in the Training inspector
+or pass `--tile-steps 1`, `2` or `4` to `train` or `batch`. Four is the default. A shorter interval revisits
+each region sooner and refills target memory more often. The setting has no effect on unpaged runs.
+Use `--tile 0` for an unpaged reference, or `--tile N` to request a different tile extent.
+
+The opt-in benchmark trains the nine-role Worn Panels demo at 4096 × 4096. Select one command and run it
+by itself. The GPU run needs exclusive use of the training GPU.
+
+```sh
+NTEX_SKIP_GPU=1 NTEX_PAGING_4K=cpu swift test -c release --filter PagingQuality4KTests
+NTEX_PAGING_4K=gpu swift test -c release --filter PagingQuality4KTests
+```
+
+Each run compares unpaged training and four, two and one steps per tile. All four use material seed 7,
+training seed 3, Quality density, width 32, 16,640 steps and 32,768 samples per step. Lines beginning
+`PAGING_4K` contain JSON with planned memory, training time, throughput, model bytes, mean PSNR at
+mips 0 and 1 and per-role mip-0 PSNR. The deltas are mip-0 dB relative to unpaged training and, once
+available, the four-step baseline. Positive values indicate better reconstruction. The memory plan
+excludes material generation and quality measurement. Time excludes setup and evaluation. This comparison
+does not change defaults or publish models.
 
 ## Latent density
 | Preset | Texels per latent (fine/coarse) | Bits per texel, all channels, whole mip chain | Use for |

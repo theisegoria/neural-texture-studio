@@ -115,7 +115,8 @@ public final class NeuralTextureTrainer {
         mipSizes = (0..<NeuralTextureModel.mipCount(forSize: target.size)).map { target.size >> $0 }
         shape = NetworkShape(features: NeuralTextureModel.featureCount, hidden: settings.hiddenWidth, outputs: target.outputs)
         pager = TargetPager(size: target.size, outputs: target.outputs,
-                            tile: TargetPager.tileSize(size: target.size, requested: settings.tiling), seed: settings.seed)
+                            tile: TargetPager.tileSize(size: target.size, requested: settings.tiling),
+                            seed: settings.seed, tileSteps: settings.stepsPerTile)
 
         // Mip draw distribution: texels^balance, at least 2% each.
         var p = mipSizes.map { pow(Double($0 * $0), Double(settings.mipBalance)) }
@@ -303,7 +304,7 @@ public final class NeuralTextureTrainer {
 
     /// CPU path, paged materials: moves the target store to the tile of this step when it changes.
     private func pageTargets() {
-        guard pager.isPaged, step % TargetPager.phaseSteps == 0 else { return }
+        guard pager.isPaged, step % pager.phaseSteps == 0 else { return }
         let tile = pager.tile(forStep: step)
         guard tile != currentTile else { return }
         currentTile = tile

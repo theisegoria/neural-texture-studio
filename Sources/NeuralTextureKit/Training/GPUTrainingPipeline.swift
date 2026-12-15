@@ -126,7 +126,7 @@ final class GPUTrainingPipeline {
     /// Paged materials: moves to the tile of `step` when it changes, refilling the idle slot once the
     /// GPU no longer reads it.
     private func pageTargets(for step: Int) {
-        guard pager.isPaged, step % TargetPager.phaseSteps == 0 else { return }
+        guard pager.isPaged, step % pager.phaseSteps == 0 else { return }
         let tile = pager.tile(forStep: step)
         guard tile != currentTile else { return }
         let next = 1 - currentSlot

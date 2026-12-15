@@ -54,9 +54,19 @@ struct TrainingSection: View {
             LabeledContent("Schedule", value: "\(document.settings.steps.formatted()) steps × \(document.settings.batch.formatted())")
             if document.size > 0 {
                 LabeledContent("Estimated size", value: ByteCountFormatter.string(fromByteCount: Int64(estimatedBytes), countStyle: .binary))
-                TrainingMemoryRow(plan: TrainingMemoryPlan(size: document.size, outputs: ChannelLayout(roles: document.assignedRoles).outputs,
-                                                           settings: document.settings),
-                                  sharing: document.settings.sharesMipPairs, shareMipPairs: { document.settings.mipPairSharing = true })
+                let plan = TrainingMemoryPlan(size: document.size, outputs: ChannelLayout(roles: document.assignedRoles).outputs,
+                                              settings: document.settings)
+                TrainingMemoryRow(plan: plan, sharing: document.settings.sharesMipPairs,
+                                  shareMipPairs: { document.settings.mipPairSharing = true })
+                if plan.tileSize != nil {
+                    Picker("Steps per tile", selection: Binding(get: { document.settings.stepsPerTile },
+                                                                set: { document.settings.tileSteps = $0 == .four ? nil : $0 })) {
+                        ForEach(TrainingSettings.TileSteps.allCases, id: \.self) { steps in
+                            Text(String(steps.rawValue)).tag(steps)
+                        }
+                    }
+                    .help("Fewer steps rotate through the tiles sooner and require more frequent target uploads.")
+                }
                 fitToSize
             }
             if !document.assignedRoles.isEmpty {

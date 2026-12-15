@@ -21,6 +21,7 @@ USAGE
         --share-mip-pairs                    odd mips sample the even mip's latent grids (about 20 % fewer
                                              latents; stored exactly in .ntexbc 1.1, resampled for .ntex)
         --tile N                             page targets by N x N tiles (default: 1024 from 4096 up; 0 = never)
+        --tile-steps 1|2|4                   consecutive steps per tile (default 4, ignored when unpaged)
         --max-size N                         train at most N x N (power of two)
         --role file=role                     override a guessed role (repeatable)
         --flip-green file                    treat a normal map as DirectX (-Y)
@@ -110,6 +111,7 @@ struct TrainOptions {
     var blockLatents: BlockLatentSettings?
     var shareMipPairs = false
     var tiling: Int?
+    var tileSteps: TrainingSettings.TileSteps?
 
     @MainActor static func parse() throws -> TrainOptions {
         var o = TrainOptions()
@@ -139,6 +141,13 @@ struct TrainOptions {
         if let t = option("--tile") {
             guard let v = Int(t), v >= 0 else { throw Failure(message: "--tile expects a tile extent in texels (0 = never page)") }
             o.tiling = v
+        }
+        if args.contains("--tile-steps") {
+            guard let text = option("--tile-steps"), let n = Int(text),
+                  let steps = TrainingSettings.TileSteps(rawValue: n), !args.contains("--tile-steps") else {
+                throw Failure(message: "--tile-steps expects a single value of 1, 2 or 4")
+            }
+            o.tileSteps = steps
         }
         for pair in options("--role") {
             let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
@@ -176,6 +185,7 @@ struct TrainOptions {
         s.roleWeights = weights
         if shareMipPairs { s.mipPairSharing = true }
         s.tiling = tiling
+        s.tileSteps = tileSteps
         return s
     }
 }
@@ -200,7 +210,11 @@ func train(folder: URL, output: URL, _ o: TrainOptions) throws -> MaterialRecord
     let target = try loadMaterial(folder, o)
     var settings = o.settings(size: target.size)
     try fitSize(target: target, settings: &settings, o)
-    print("Memory \(TrainingMemoryPlan(target: target, settings: settings).summary)")
+    let plan = TrainingMemoryPlan(target: target, settings: settings)
+    print("Memory \(plan.summary)")
+    if let tile = plan.tileSize {
+        print("Paging \(tile)×\(tile), steps per tile \(settings.stepsPerTile.rawValue), seed \(settings.seed)")
+    }
     let trainer = try NeuralTextureTrainer(target: target, settings: settings)
     print("Training \(target.size)x\(target.size), \(target.layout.roles.count) channels (\(target.outputs) outputs), \(settings.density.title) \(settings.density.detail), \(settings.steps) steps x \(settings.batch) on \(trainer.backendName)")
     let started = Date()
